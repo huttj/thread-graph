@@ -1,0 +1,2152 @@
+(() => {
+  'use strict';
+  if (window.__tweetGraph) { window.__tweetGraph.close(); return; }
+
+  // ---------- X data ----------
+  // X's web client uses this public token for all visitors. It does not identify the user.
+  const BEARER = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const cookie = name => (document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)')) || [])[1];
+  // Logged-in and logged-out visitors get different X clients, so each has its own saved request.
+  const TEMPLATE_KEY = 'tweet-graph-template' + (cookie('ct0') ? '-in' : '-out');
+
+  // A template is one thread request that X's own code made: its URL, method and body, and sometimes its headers.
+  // It holds the query ID and flags of the current X version, so this code does not need to know them.
+  const isThreadUrl = u => /\/graphql\//.test(u) && /focalTweetId/.test(u);
+  function savedTemplate() {
+    const seen = performance.getEntriesByType('resource').filter(e => isThreadUrl(e.name)).pop();
+    if (seen) return { url: seen.name, method: 'GET' };
+    try { const t = JSON.parse(localStorage.getItem(TEMPLATE_KEY)); return t?.url ? t : null; } catch { return null; }
+  }
+  function saveTemplate(t) {
+    // Does not save the headers, because they contain session tokens.
+    try { localStorage.setItem(TEMPLATE_KEY, JSON.stringify({ url: t.url, method: t.method, body: t.body })); } catch { /* storage is blocked */ }
+  }
+
+  // X's older client, which logged-in visitors get, names the query ID and flags of each request in its main script.
+  async function scriptTemplate() {
+    for (const { src } of document.scripts) {
+      if (!/\/client-web\/main\.[^/]*\.js/.test(src)) continue;
+      try {
+        const code = await (await fetch(src)).text();
+        const [, id, meta] = code.match(/queryId:"([\w-]+)",operationName:"TweetDetail",operationType:"query",metadata:\{([^}]*)\}/) || [];
+        if (!id) continue;
+        const flags = (name, value) => JSON.stringify(Object.fromEntries(
+          [...(meta.match(new RegExp(name + ':\\[([^\\]]*)\\]'))?.[1] || '').matchAll(/"(\w+)"/g)].map(m => [m[1], value])));
+        const url = new URL(`/i/api/graphql/${id}/TweetDetail`, location.origin);
+        url.searchParams.set('variables', JSON.stringify({ focalTweetId: '', referrer: 'tweet', with_rux_injections: false, rankingMode: 'Relevance',
+          includePromotedContent: true, withCommunity: true, withQuickPromoteEligibilityTweetFields: true, withBirdwatchNotes: true, withVoice: true }));
+        url.searchParams.set('features', flags('featureSwitches', true));
+        url.searchParams.set('fieldToggles', flags('fieldToggles', false));
+        return { url: url.href, method: 'GET' };
+      } catch { /* the next way can work */ }
+    }
+    return null;
+  }
+
+  // Makes X's own app open another post behind the pane, records the thread request, and goes back.
+  // This is the last way. It finds nothing if X still has both posts in memory, because X then sends no request.
+  const operations = new Set();
+  async function captureTemplate() {
+    let found = null;
+    const note = (url, method, body, list) => {
+      url = new URL(url, location.href).href;
+      const name = url.match(/\/graphql\/[^/]+\/(\w+)/)?.[1];
+      if (!name) return;
+      operations.add(name);
+      if (found || !(isThreadUrl(url) || (typeof body === 'string' && body.includes('focalTweetId')))) return;
+      found = { url, method: method.toUpperCase(), body: typeof body === 'string' ? body : undefined, headers: Object.fromEntries(new Headers(list)) };
+    };
+    const realFetch = window.fetch, xhr = XMLHttpRequest.prototype, { open, send, setRequestHeader } = xhr, calls = new WeakMap();
+    window.fetch = function (input, init) {
+      try { note(String(input?.url || input), init?.method || input?.method || 'GET', init?.body, init?.headers || input?.headers); } catch { /* X's request continues */ }
+      return realFetch.apply(this, arguments);
+    };
+    xhr.open = function (method, url) { calls.set(this, { method, url: String(url), list: [] }); return open.apply(this, arguments); };
+    xhr.setRequestHeader = function (k, v) { calls.get(this)?.list.push([k, v]); return setRequestHeader.apply(this, arguments); };
+    xhr.send = function (body) { try { const c = calls.get(this); note(c.url, c.method, body, c.list); } catch { /* X's request continues */ } return send.apply(this, arguments); };
+
+    const home = location.href, scroll = scrollY;
+    try {
+      // X does not request a post again if it was open before, so there is a second one to try.
+      for (const path of ['/jack/status/20', '/derbederdusler/status/1770888775830262034']) {
+        if (found || closed) break;
+        if (home.includes(path)) continue;
+        history.pushState({ ...history.state, key: Math.random().toString(36).slice(2, 8) }, '', path);
+        dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+        await until(() => found || closed, 6000);
+        history.back();
+        await until(() => location.href === home, 3000);
+        await sleep(300);
+      }
+      scrollTo(0, scroll);
+    } finally { window.fetch = realFetch; Object.assign(xhr, { open, send, setRequestHeader }); }
+    if (found) saveTemplate(found);
+    return found;
+  }
+
+  function threadRequest(focal, cursor, signed, newest) {
+    const url = new URL(template.url);
+    const body = template.body ? JSON.parse(template.body) : null;
+    const inBody = body?.variables != null;
+    const raw = inBody ? body.variables : url.searchParams.get('variables');
+    const v = typeof raw === 'string' ? JSON.parse(raw) : { ...raw };
+    v.focalTweetId = focal;
+    if (newest && 'rankingMode' in v) v.rankingMode = 'Recency';
+    if ('withFocalTweet' in v) { v.withFocalTweet = !cursor; v.cursor = cursor || null; v.controllerData = null; }
+    else if (cursor) v.cursor = cursor; else delete v.cursor;
+    if (inBody) body.variables = typeof raw === 'string' ? JSON.stringify(v) : v;
+    else url.searchParams.set('variables', JSON.stringify(v));
+    const h = { ...headers(), ...template.headers };
+    if (cookie('ct0')) h['x-csrf-token'] = cookie('ct0'); // X can change this value.
+    if (!signed) delete h['x-client-transaction-id'];
+    return [url, { method: template.method, headers: h, credentials: 'include', body: body ? JSON.stringify(body) : undefined }];
+  }
+
+  function headers() {
+    const h = { authorization: BEARER, 'content-type': 'application/json', 'x-twitter-active-user': 'yes' };
+    const csrf = cookie('ct0'), guest = cookie('gt');
+    if (csrf) { h['x-csrf-token'] = csrf; h['x-twitter-auth-type'] = 'OAuth2Session'; }
+    else if (guest) h['x-guest-token'] = guest;
+    return h;
+  }
+
+  const unescapeHtml = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
+
+  // The best MP4 file that is not very large.
+  function bestVideo(m) {
+    const files = (m.video_info?.variants || []).filter(v => v.content_type === 'video/mp4' && /^https:\/\/video\.twimg\.com\//.test(v.url)).sort((a, b) => (a.bitrate || 0) - (b.bitrate || 0));
+    return (files.filter(v => (v.bitrate || 0) <= 2500000).pop() || files[0])?.url || '';
+  }
+
+  // Reads a post in the format of the current X client (snake_case, `details`) or of the older one (`legacy`).
+  function readPost(result, withQuote = true) {
+    const t = result && (result.tweet || result);
+    if (!t || !t.rest_id || !(t.details || (t.legacy && t.legacy.full_text != null))) return null;
+    const old = t.legacy || {}, d = t.details || old, c = t.counts || old;
+    const user = t.core?.user_results?.result || {}, ties = user.relationship_perspectives || {}; // Who follows whom, for the signed-in user.
+    const note = t.note_tweet?.note_tweet_results?.result;
+    const oldMedia = (old.extended_entities || old.entities || {}).media || [];
+    const media = t.media_entities2?.length ? t.media_entities2 : oldMedia;
+    let text = d.full_text || '';
+    const range = d.display_text_range;
+    if (note?.text) text = note.text;
+    else if (range) text = Array.from(text).slice(range[0], range[1]).join('');
+    const links = (note?.entity_set?.urls || t.url_entities || old.entities?.urls || []).filter(u => u.url);
+    for (const m of media) if (m.url) text = text.replace(m.url, '');
+    if (!t.url_entities || media.length) text = text.replace(/\s*https:\/\/t\.co\/\w+$/, m => links.some(u => m.includes(u.url)) ? m : '');
+    const quoted = withQuote && readPost((t.quoted_tweet_results || t.quoted_status_result)?.result, false);
+    return {
+      id: t.rest_id,
+      parent: t.reply_to_results?.rest_id || old.in_reply_to_status_id_str || null,
+      name: user.core?.name || user.legacy?.name || 'Unknown',
+      handle: user.core?.screen_name || user.legacy?.screen_name || 'i',
+      avatar: user.avatar?.image_url || user.legacy?.profile_image_url_https || '',
+      text: unescapeHtml(text.trim()), links, quoted, quotedId: (t.quoted_tweet_results || t.quoted_status_result?.result)?.rest_id || old.quoted_status_id_str || null,
+      media: media.filter(m => m.media_url_https).map(m => ({ src: m.media_url_https, video: m.type !== 'photo', gif: m.type === 'animated_gif', play: bestVideo(m), w: m.original_info?.width || 16, h: m.original_info?.height || 9 })),
+      time: d.created_at_ms ? +d.created_at_ms : Date.parse(old.created_at),
+      likes: c.favorite_count || 0, replies: c.reply_count || 0, quotes: c.quote_count || 0, reposts: c.retweet_count || 0, bookmarks: c.bookmark_count || 0,
+      follows: ties.following, followsMe: ties.followed_by, liked: !!old.favorited, reposted: !!old.retweeted, bookmarked: !!old.bookmarked,
+    };
+  }
+
+  function readResponse(json) {
+    const conversation = json?.data?.threaded_conversation_with_injections_v2;
+    if (!conversation) throw Object.assign(new Error(json?.errors?.[0]?.message || 'X sent a response without a thread.'), { notFound: /no status found|not found/i.test(json?.errors?.[0]?.message || '') });
+    return readInstructions(conversation.instructions);
+  }
+  function readInstructions(instructions) {
+    const posts = [], cursors = [], gone = [];
+    const item = content => {
+      if (!content) return;
+      const type = content.cursor_type || content.cursorType;
+      if (type) { if (type !== 'Top') cursors.push({ type, value: content.value }); return; }
+      if (content.promoted_metadata || content.promotedMetadata) return;
+      const post = readPost(content.tweet_results?.result);
+      if (post) posts.push(post);
+    };
+    const entry = e => {
+      // For a post that does not exist, X sends its entry with no post in it.
+      const lost = (e.entryId || e.entry_id || '').match(/^tweet-(\d+)$/), result = (e.content?.itemContent || e.content?.content)?.tweet_results;
+      if (lost && result && !result.result) gone.push(lost[1]);
+      const c = e.content || {};
+      item(c); item(c.itemContent || c.content);
+      for (const i of c.items || []) item(i.item?.itemContent || i.item?.content);
+    };
+    for (const ins of instructions || []) {
+      for (const e of ins.entries || []) entry(e);
+      if (ins.entry) entry(ins.entry);
+      for (const i of ins.moduleItems || ins.module_items || []) item(i.item?.itemContent || i.item?.content);
+    }
+    return { posts, cursors, gone };
+  }
+
+  // ---------- Thread model and loader ----------
+  const nodes = new Map();
+  let rootId = null, closed = false, running = false, stopped = false, finished = false, paused = false;
+  const BATCH = 150, ASKS = 40; // After about this many posts or requests, the graph waits until the user presses Continue. So nobody loads a whole huge thread from X by accident.
+  let status = 'Loading…', template = null;
+  const queue = [], seenCursors = new Set(), expanded = new Set();
+
+  // ---------- Saved posts ----------
+  // IndexedDB keeps the posts in this browser, under x.com. Without it the graph works, but loads everything each time.
+  const KEEP_DAYS = 60;
+  const asPromise = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  let database = null;
+  function db() {
+    return database ||= new Promise((ok, no) => {
+      const r = indexedDB.open('tweet-graph', 2);
+      r.onupgradeneeded = e => {
+        if (e.oldVersion < 1) { const s = r.result.createObjectStore('posts', { keyPath: 'id' }); s.createIndex('root', 'root'); s.createIndex('saved', 'saved'); }
+        r.result.createObjectStore('drafts', { keyPath: 'id' }).createIndex('root', 'root');
+      };
+      r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = r.onblocked = () => no(r.error);
+    });
+  }
+  const store = async (mode, name = 'posts') => (await db()).transaction(name, mode).objectStore(name);
+  async function savePosts() {
+    try {
+      const s = await store('readwrite'), saved = Date.now();
+      for (const n of nodes.values()) {
+        if (!isPost(n) || !inTree(n)) continue;
+        // Writes a post only when something on it has changed since the last save in this session.
+        const now = JSON.stringify([rootId, n.parent, n.replies, n.checked, n.searched, n.mine, n.quote, n.time, LIVE.map(k => n[k]), n.media.map(m => m.play)]);
+        if (n.savedAs === now) continue;
+        n.savedAs = now;
+        const { id, parent, name, handle, avatar, text, links, quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote } = n;
+        s.put({ id, parent, name, handle, avatar, text, links: links.map(({ url, expanded_url, display_url }) => ({ url, expanded_url, display_url })), quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote, ...Object.fromEntries(LIVE.map(k => [k, n[k]])), root: rootId, saved });
+      }
+      s.index('saved').openKeyCursor(IDBKeyRange.upperBound(saved - KEEP_DAYS * 864e5)).onsuccess = e => { const c = e.target.result; if (c) { s.delete(c.primaryKey); c.continue(); } };
+    } catch { /* the graph continues without saved posts */ }
+  }
+  // Adds the saved posts of the thread that contains this post. Returns the ID of its first post.
+  async function restorePosts(id) {
+    try {
+      const s = await store('readonly'), one = await asPromise(s.get(id));
+      if (!one) return null;
+      const all = await asPromise(s.index('root').getAll(one.root));
+      if (!all.some(p => p.id === one.root)) return null;
+      // An earlier version saved other posts of a conversation as quotes. This leaves them out.
+      const isWrong = p => p.quote && !p.mine && (p.quotedId || p.quoted?.id) !== p.parent;
+      for (const p of all) if (!nodes.has(p.id) && !isWrong(p)) nodes.set(p.id, { ...p, children: [], el: null, h: 0, x: 0, y: 0 });
+      return one.root;
+    } catch { return null; }
+  }
+  async function forgetPosts(root) {
+    try { const s = await store('readwrite'); for (const key of await asPromise(s.index('root').getAllKeys(root))) s.delete(key); } catch { /* nothing is saved */ }
+  }
+
+  const LIVE = ['replies', 'likes', 'quotes', 'reposts', 'bookmarks', 'liked', 'reposted', 'bookmarked', 'follows', 'followsMe']; // These change after a post is saved.
+  const isPost = n => !n.missing && !n.draft;
+  const isReply = n => isPost(n) && !n.quote; // A quote is below the post that it quotes, but X does not count it as a reply.
+  // Returns the number of posts that X had not yet sent since the graph opened. Saved posts count here too.
+  const received = new Set();
+  function addPosts(posts) {
+    known.clear();
+    let fresh = 0;
+    for (const p of posts) {
+      if (!received.has(p.id)) { received.add(p.id); fresh++; }
+      const old = nodes.get(p.id);
+      if (old && !old.missing) {
+        for (const k of LIVE) old[k] = p[k];
+        if (p.media.length === old.media.length) { old.media.forEach((m, i) => Object.assign(m, p.media[i])); old.drawMedia?.(); }
+        continue;
+      }
+      nodes.set(p.id, { ...p, children: [], el: null, h: 0, x: 0, y: 0 });
+      if (old?.el) old.el.remove();
+    }
+    return fresh;
+  }
+
+  const dropNode = id => { known.clear(); return nodes.delete(id); };
+  function link() {
+    known.clear();
+    for (const n of nodes.values()) n.children = [];
+    for (const n of [...nodes.values()]) {
+      if (n.id === rootId || !n.parent) continue;
+      let p = nodes.get(n.parent);
+      if (!p) {
+        // The parent was deleted, or X does not show it. Keep its replies in the graph.
+        p = { id: n.parent, parent: rootId, missing: true, name: '', handle: '', text: '', links: [], media: [], likes: 0, replies: 0, children: [], el: null, h: 0, x: 0, y: 0 };
+        nodes.set(p.id, p);
+        nodes.get(rootId)?.children.push(p);
+      }
+      p.children.push(n);
+    }
+  }
+
+  async function load(focal, cursor, newest) {
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(...threadRequest(focal, cursor, attempt > 0, newest));
+      const left = res.headers.get('x-rate-limit-remaining'), limit = +res.headers.get('x-rate-limit-limit');
+      const reset = +res.headers.get('x-rate-limit-reset') * 1000;
+      const reserve = Math.max(5, limit * 0.15); // Leaves requests for normal use of X.
+      if (res.status === 429 || (left != null && +left < reserve)) load.waitUntil = reset || Date.now() + 60000;
+      if (res.ok) return readResponse(await res.json());
+      if (res.status === 429) { await waitForLimit(); if (closed || stopped) throw new Error('Stopped'); continue; }
+      if (attempt >= 1) throw Object.assign(new Error(`X answered with error ${res.status}.`), { status: res.status });
+      await sleep(1500);
+    }
+  }
+
+  // ---------- News ----------
+  // The author of this tool announces new versions as replies below one post on X. Only replies by the account that wrote that post count.
+  // "Thread Graph 12: text" announces version 12, and "Thread Graph: text" is a message. The graph shows the text and a link, and never runs anything from a post.
+  // The browser remembers the ID of each reply that the user has hidden, so each one shows until then, and never again.
+  const BUILD = 15, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
+  const answerTo = id => `https://x.com/intent/post?in_reply_to=${id}`;
+  let newsAt = 0, newsList = [];
+  const kept = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(`tweet-graph-${k}`)); localStorage.setItem(`tweet-graph-${k}`, JSON.stringify(v)); } catch { /* storage is blocked */ } return null; };
+  async function checkNews() {
+    if (!NEWS_POST || closed || document.hidden || load.waitUntil > Date.now() || Date.now() - newsAt < NEWS_EVERY) return;
+    newsAt = Date.now();
+    try {
+      // The newest replies come first. Feedback by other people can stand between the news, so this reads up to three pages.
+      const own = []; let cursor, author;
+      for (let page = 0; page < 3; page++) {
+        const { posts, cursors } = await load(NEWS_POST, cursor, true);
+        author ||= posts.find(p => p.id === NEWS_POST)?.handle; if (!author || closed) return;
+        own.push(...posts.filter(p => p.handle === author && p.parent && p.id !== NEWS_POST));
+        cursor = cursors.find(c => c.type === 'Bottom')?.value; if (!cursor) break;
+      }
+      const list = [...new Map(own.map(p => [p.id, p])).values()].map(p => {
+        const m = p.text.match(/^Thread Graph(?: (\d+))?:\s*([^]+)/); // A link in the text becomes the target of the notice.
+        return m && { id: p.id, img: p.media[0]?.src, version: +m[1] || 0, text: m[2].replace(/https:\/\/t\.co\/\w+/g, '').replace(/\s+/g, ' ').trim().slice(0, 240), url: p.links.map(l => l.expanded_url).find(u => /^https:\/\//.test(u || '')) || `https://x.com/i/status/${p.id}` };
+      }).filter(Boolean).sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? 1 : -1));
+      // A new user gets only the newest message, not all old ones.
+      if (!kept('news-seen')) kept('news-seen', list.filter(x => !x.version).slice(1).map(x => x.id));
+      newsList = list;
+    } catch { return; } // The next check tries again.
+    showNews();
+  }
+  function showNews() {
+    if (closed) return;
+    const seen = kept('news-seen') || [], open = newsList.filter(x => !seen.includes(x.id) && (!x.version || x.version > BUILD)), update = open.filter(x => x.version).sort((a, b) => b.version - a.version)[0];
+    const now = update || open[0]; newsEl.hidden = !now; if (!now) return;
+    const same = newsList.filter(x => x.id === now.id || (now.version && x.version && x.version <= now.version)).map(x => x.id); // An update also hides the older ones.
+    newsEl.replaceChildren(el('b', {}, now.version ? `Thread Graph ${now.version} is out` : 'Message from Thread Graph'), now.img && el('button', { className: 'pic', 'aria-label': 'Show the picture', onclick: () => { const all = [{ src: now.img }]; openPreview(all, all[0]); } }, el('img', { src: `${now.img}?name=small`, alt: '' })), el('div', {}, now.text),
+      el('div', { className: 'row' }, now.version ? away(now.url, { className: 'go' }, 'Get it') : away(answerTo(now.id), { className: 'go' }, 'Reply'), el('button', { onclick: () => { if (!now.version) newsEl.querySelector('.drop').click(); openThread(NEWS_POST, now.id); } }, 'Show in the graph')),
+      el('button', { className: 'drop', 'aria-label': 'Hide this message', onclick: () => { kept('news-seen', [...seen, ...same].slice(-200)); showNews(); } }, icon('x')));
+  }
+
+  async function waitForLimit() {
+    while (!closed && !stopped && load.waitUntil > Date.now()) {
+      const s = Math.ceil((load.waitUntil - Date.now()) / 1000);
+      setStatus(`${count()} posts. X's request limit is near. Continues in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+      await sleep(1000);
+    }
+    load.waitUntil = 0;
+  }
+
+  const count = () => { let n = 0; for (const x of nodes.values()) if (isPost(x) && inTree(x)) n++; return n; };
+  // Remembers the answers for the posts on the way up, until the thread changes.
+  let known = new Map(), knownRoot = null;
+  function inTree(n) {
+    if (knownRoot !== rootId) { known.clear(); knownRoot = rootId; }
+    const way = []; let yes = false;
+    for (let i = 0; n && i < 5000; i++) {
+      if (n.id === rootId) { yes = true; break; }
+      if (known.has(n.id)) { yes = known.get(n.id); break; }
+      way.push(n.id); n = nodes.get(n.parent);
+    }
+    for (const id of way) known.set(id, yes);
+    return yes;
+  }
+
+  async function step(focal, cursor) {
+    // Three dots below the post show that its replies are loading.
+    const busy = on => showBusy(nodes.get(focal), on);
+    busy(true);
+    let answer; try { answer = await load(focal, cursor); } finally { busy(false); }
+    const { posts, cursors, gone } = answer;
+    for (const id of gone) goneIds.add(id);
+    const added = addPosts(posts);
+    for (const c of cursors) {
+      if (seenCursors.has(c.value) || (c.type === 'Bottom' && !added)) continue;
+      seenCursors.add(c.value);
+      queue.push({ focal, cursor: c.value });
+    }
+    return added;
+  }
+
+  function missingCount() {
+    let sum = 0;
+    for (const n of nodes.values()) if (isReply(n) && inTree(n)) sum += Math.max(0, n.replies - n.children.filter(isReply).length);
+    return sum;
+  }
+  // A saved post is doubtful if X now counts fewer replies than the graph shows, or if the user sent it from the graph.
+  const verified = new Set(), goneIds = new Set();
+  function findDoubtful() {
+    for (const n of nodes.values()) {
+      if (!isPost(n) || (n.quote && !n.mine) || n.id === rootId || received.has(n.id) || verified.has(n.id)) continue;
+      const p = nodes.get(n.parent);
+      if (n.mine || (p && received.has(p.id) && p.replies < p.children.filter(isReply).length)) return n;
+    }
+    return null;
+  }
+  // Asks X for the post itself. Only a clear answer without the post removes it, not a failed request.
+  async function checkRemoved(n) {
+    verified.add(n.id);
+    try { await step(n.id); } catch (e) { if (!e.notFound) return; goneIds.add(n.id); }
+    if (received.has(n.id) || !goneIds.has(n.id)) return;
+    n.el?.remove();
+    if (n.children.length) nodes.set(n.id, { id: n.id, parent: n.parent, missing: true, name: '', handle: '', text: '', links: [], media: [], likes: 0, replies: 0, children: [], el: null, h: 0, x: 0, y: 0 });
+    else dropNode(n.id);
+    try { (await store('readwrite')).delete(n.id); } catch { /* nothing is saved */ }
+    refresh();
+  }
+  let startId = null, connected = false, savedCount = 0;
+  async function run() {
+    if (running) return;
+    running = true; stopped = finished = paused = false; updateButtons();
+    const had = received.size; let asks = 0; const full = () => received.size - had >= BATCH || asks >= ASKS;
+    let failures = 0, searched = false;
+    try {
+      if (!connected) {
+        if (!rootId && (rootId = await restorePosts(startId))) {
+          savedCount = nodes.size;
+          refresh(); select(startId); restoreDrafts();
+          setStatus(`${count()} saved posts, looking for new ones…`);
+        }
+        if (closed) return;
+        // The saved request can be from an older version of X, so a failure continues with the next way.
+        const focal = rootId || startId;
+        let failure = null, loaded = false;
+        for (const find of [savedTemplate, scriptTemplate, () => withPage(captureTemplate)]) {
+          const next = await find();
+          if (closed) return;
+          if (!next) continue;
+          template = next;
+          try { await step(focal); loaded = true; break; } catch (e) { if (closed) return; if (stopped) throw e; failure = e; }
+        }
+        if (!loaded) throw failure || new Error(`The graph did not find X's request for this thread. Requests seen: ${[...operations].join(', ') || 'none'}.`);
+        saveTemplate(template);
+        if (!nodes.has(focal)) throw new Error('X did not return this post.');
+        expanded.add(focal);
+        if (!savedCount) {
+          // Go up from the open post to the first post of the thread.
+          for (;;) {
+            // Shows the posts at once, below the highest post so far. Posts above it come in with the next answer.
+            let top = nodes.get(rootId || startId);
+            while (top.parent && nodes.has(top.parent) && !nodes.get(top.parent).missing) top = nodes.get(top.parent);
+            const first = !rootId;
+            rootId = top.id;
+            refresh();
+            if (first) select(startId);
+            setStatus(`${count()} posts, loading more…`);
+            if (!top.parent) break;
+            const parent = top.parent;
+            await step(parent);
+            if (closed) return;
+            if (!nodes.has(parent)) break;
+          }
+          // The open post can be new in a thread that is already saved.
+          if (await restorePosts(rootId)) savedCount = nodes.size;
+        }
+        connected = true; checkNews(); newsTimer ||= setInterval(checkNews, 6e4);
+        restoreDrafts();
+      }
+      while (!closed && !stopped) {
+        await waitForLimit();
+        if (queue.length && full()) { paused = true; break; }
+        let job = queue.shift();
+        if (!job) {
+          // All pages of the expanded posts are loaded. They need another look only when X's count changes.
+          for (const id of expanded) { const n = nodes.get(id); if (n) n.checked = n.replies; }
+          savePosts();
+          const doubtful = findDoubtful();
+          if (doubtful && full()) { paused = true; break; }
+          if (doubtful) { asks++; await checkRemoved(doubtful); await sleep(350); continue; }
+          // Ask for each post that has more replies than the graph shows.
+          let best = null, gap = 0;
+          for (const n of nodes.values()) {
+            const g = n.replies - n.children.filter(c => !c.draft && !c.quote).length;
+            if (isReply(n) && !expanded.has(n.id) && n.replies !== n.checked && g > gap && inTree(n)) { best = n; gap = g; }
+          }
+          if (!best) {
+            // Searches once, and again only when the number of missing replies changes.
+            const root = nodes.get(rootId), missing = missingCount();
+            if (missing && cookie('ct0') && root.searched !== missing && !searched) {
+              if (full()) { paused = true; break; }
+              searched = true;
+              setStatus(`${count()} posts, searching X for missing replies…`);
+              const posts = (await searchMissing()).filter(p => p.parent && !nodes.has(p.id));
+              if (closed || stopped) break;
+              addPosts(posts);
+              // A post from the search can answer a post that is missing too.
+              const parents = new Set(posts.map(p => p.parent).filter(id => !nodes.has(id) || nodes.get(id).missing));
+              for (const id of parents) queue.push({ focal: id });
+              refreshSoon();
+              if (posts.length) continue;
+            }
+            if (searched) root.searched = missingCount();
+            finished = true; break;
+          }
+          if (full()) { paused = true; break; }
+          expanded.add(best.id);
+          job = { focal: best.id };
+        }
+        asks++;
+        try { if (await step(job.focal, job.cursor)) refreshSoon(); failures = 0; }
+        catch (e) { if (stopped || closed) break; if (++failures >= 3) throw e; }
+        if (!load.waitUntil) setStatus(`${count()} posts, ${savedCount ? 'looking for new ones' : 'loading more'}…`);
+        await sleep(350);
+      }
+      if (closed) return;
+      refresh();
+      const hidden = missingCount();
+      setStatus(`${count()} posts${finished ? '' : paused ? ' so far' : ', stopped'}`, paused ? `The graph pauses after about ${BATCH} posts, so that you do not ask X for too much at once. Press Continue to load more.` : finished && hidden ? `X counts ${hidden.toLocaleString()} more, but does not show ${hidden === 1 ? 'it' : 'them'}. Possible reasons: a private or suspended account, a deleted post, or a reply that X hides as spam.` : '');
+    } catch (e) {
+      if (closed) return;
+      if (nodes.size && rootId) setStatus(`${count()} posts. ${e.message}`);
+      else {
+        try { localStorage.removeItem(TEMPLATE_KEY); } catch { /* storage is blocked */ }
+        showMessage(`${e.message} Reload the page, then click the bookmarklet again.`, true);
+      }
+    } finally { running = false; if (rootId && connected) savePosts(); if (!closed) updateButtons(); }
+  }
+
+  // ---------- Kinds ----------
+  // A small neural net reads each post: what it does (an icon) and how it sounds (a color). build.mjs puts it here.
+  const handNet = null, KINDS = [], FEELINGS = []; /*NET*/
+  const DOES = { question: 'help', claim: 'claim', argument: 'scale', pushback: 'hand', advice: 'bulb', story: 'book', joke: 'laugh', reaction: 'smile', link: 'link' }, SOUNDS = ['warm', 'amused', 'hopeful', 'critical', 'angry', 'sarcastic', 'worried', 'sad', 'mixed'];
+  const FACE = { critical: 'frown', sad: 'frown', worried: 'frown', angry: 'angry', sarcastic: 'meh', mixed: 'meh' }, signOf = k => k.does === 'reaction' ? k.sounds ? FACE[k.sounds] || 'smile' : 'meh' : DOES[k.does || 'link'];
+  let kindsOn = true, tint = false, only = null; // `tint` colors the whole card.
+  // `only` is the kind that the user chose in the legend.
+  try { kindsOn = localStorage.getItem('tweet-graph-kinds') !== 'off'; tint = localStorage.getItem('tweet-graph-tint') === 'on'; } catch { /* storage is blocked */ }
+  // A link is not a kind from the net: a pattern finds it, and the post keeps its other kind too. The net has a limit for each kind. On threads that it had not seen, 78% of the icons and 70% of the colors were right with these limits.
+  const MEANS = { question: 'It wants an answer.', claim: 'It states a fact or news.', argument: 'It reasons about how things are or should be.', pushback: 'It disagrees, doubts or corrects.', advice: 'It tells someone what to do.', story: 'It tells what happened.', joke: 'It wants to be funny.', reaction: 'It shows a feeling, and little else.', link: 'It points to a page or a post.' };
+  let labels = {}; try { labels = JSON.parse(localStorage.getItem('tweet-graph-labels') || '{}'); } catch { /* storage is blocked */ } // Corrections by the user: post ID -> [kind, feeling].
+  // The words that push an answer up: without them, its share falls.
+  function because(text, group, at) {
+    const all = text.split(/(\s+)/), full = handNet(text)[group][at];
+    return all.slice(0, 200).map((w, i) => w.trim() ? [full - handNet(all.filter((_, j) => j !== i).join(''))[group][at], w.replace(/^[^\p{L}\p{N}\p{Extended_Pictographic}?!]+|[.,;:)"”]+$/gu, '')] : [0]).filter(x => x[0] > 0.012 && x[1]).sort((a, b) => b[0] - a[0]).map(x => x[1]).filter((w, i, l) => l.indexOf(w) === i).slice(0, 4);
+  }
+  function openLabel(n, button) {
+    closeMenu();
+    const linked = !n.draft && kindOf(n).link, said = wordsOf(n), r = handNet(said), cap = t => t[0].toUpperCase() + t.slice(1), now = labels[n.id] || [r.known ? r.act : 'remark', r.felt ? r.tone : 'neutral'], pick = [...now];
+    const why = (name, group, at) => { const w = because(said, group, at); return el('div', {}, w.length ? `“${cap(name)}” because of: ${w.join(', ')}` : `“${cap(name)}” because of the post as a whole.`); };
+    const chips = (list, k) => el('div', { className: 'chips' }, ...list.map(x => el('button', { className: x === pick[k] ? 'on' : '', 'aria-pressed': x === pick[k], onclick: e => {
+      pick[k] = x; for (const b of e.target.parentNode.children) { b.classList.toggle('on', b === e.target); b.setAttribute('aria-pressed', b === e.target); }
+      labels[n.id] = [...pick]; try { localStorage.setItem('tweet-graph-labels', JSON.stringify(labels)); } catch { /* storage is blocked */ }
+      n.kind = null; paintKinds(); send.hidden = undo.hidden = false;
+      send.href = `${answerTo(REPORT_POST)}&text=${encodeURIComponent(`Label report ${BUILD}: I read this post as ${pick.join(', ')}. The net read it as ${r.act}, ${r.tone}.\n${postUrl(n)}`)}`;
+    } }, x)));
+    const undo = el('button', { hidden: !labels[n.id], onclick: () => { delete labels[n.id]; try { localStorage.setItem('tweet-graph-labels', JSON.stringify(labels)); } catch { /* storage is blocked */ } n.kind = null; paintKinds(); closeMenu(); } }, 'Undo'), send = away('', { className: 'go', hidden: true }, 'Report on X');
+    menu = el('div', { className: 'menu why', role: 'dialog', 'aria-label': 'About this label' }, el('b', {}, labels[n.id] ? 'Your label' : [r.known || !linked ? cap(now[0]) : 'Link', now[1] !== 'neutral' && now[1]].filter(Boolean).join(' · ')), !labels[n.id] && el('div', {}, MEANS[r.known || !linked ? r.act : 'link'] || ''),
+      !labels[n.id] && r.known && why(r.act, 'does', KINDS.indexOf(r.act)), !labels[n.id] && r.felt && why(r.tone, 'sounds', FEELINGS.indexOf(r.tone)), !labels[n.id] && r.second && el('div', {}, `It could also be: ${r.second}.`),
+      ...(n.draft ? [el('p', {}, 'Only you see this label.')] : [el('p', {}, 'Wrong? Choose what fits.'), chips(KINDS.filter(k => k !== 'link'), 0), chips(FEELINGS, 1), el('div', { className: 'row' }, undo, send)]));
+    pane.append(menu); const p = pane.getBoundingClientRect(), b = button.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(b.right - p.left + 8, p.width - menu.offsetWidth - 8))}px`; menu.style.top = `${Math.max(view.offsetTop + 8, Math.min(b.top - p.top - 8, p.height - menu.offsetHeight - 8))}px`;
+  }
+  // The net reads only the writer's own words, not the lines that quote somebody.
+  const wordsOf = n => { const t = n.draft ? n.draft.text : n.text; return t.replace(/^>.*$/gm, '').trim() || t; };
+  // A link in the text, but not the one that X adds for a quoted post.
+  const hasLink = n => (n.text.match(/https?:\/\/\S+/g) || []).some(u => { const to = n.links.find(l => u.startsWith(l.url))?.expanded_url || ''; return !(n.quotedId && to.includes(n.quotedId)); });
+  function kindOf(n) {
+    if (n.kind && n.kind.text === n.text) return n.kind;
+    n.kind = { text: n.text, does: null, sounds: null, link: hasLink(n) }; const mine = labels[n.id];
+    if (mine) { Object.assign(n.kind, { does: mine[0] !== 'link' && DOES[mine[0]] ? mine[0] : null, sounds: SOUNDS.includes(mine[1]) ? mine[1] : null, mine: true }); return n.kind; }
+    if (handNet && n.text.trim()) { const r = handNet(wordsOf(n)); if (r.known) { n.kind.does = r.act; n.kind.second = r.second; } if (r.felt) n.kind.sounds = r.tone; }
+    return n.kind;
+  }
+
+  // ---------- Elements ----------
+  // X's security policy can block markup strings, so the code makes each element directly.
+  function el(tag, props = {}, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : k in e && k !== 'style' ? (e[k] = v) : e.setAttribute(k, v);
+    e.append(...kids.filter(k => k != null && k !== false));
+    return e;
+  }
+  const away = (href, props, ...kids) => el('a', { href, target: '_blank', rel: 'noopener', ...props }, ...kids);
+  const SVG = 'http://www.w3.org/2000/svg';
+  const ICONS = { // Lucide, https://lucide.dev (ISC license)
+    x: ['M18 6 6 18', 'm6 6 12 12'], check: ['M20 6 9 17l-5-5'], plus: ['M5 12h14', 'M12 5v14'], minus: ['M5 12h14'],
+    search: ['m21 21-4.34-4.34', 'M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0'],
+    reply: ['M20 18v-2a4 4 0 0 0-4-4H4', 'm9 17-5-5 5-5'],
+    heart: ['M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'],
+    comment: ['M7.9 20A9 9 0 1 0 4 16.1L2 22Z'],
+    repost: ['m2 9 3-3 3 3', 'M13 18H7a2 2 0 0 1-2-2V6', 'm22 15-3 3-3-3', 'M11 6h6a2 2 0 0 1 2 2v10'],
+    bookmark: ['m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'],
+    share: ['M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8', 'm16 6-4-4-4 4', 'M12 2v13'],
+    quote: ['M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z', 'M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'],
+    play: ['m6 3 14 9-14 9V3z'], pause: ['M8 4v16', 'M16 4v16'], left: ['m15 18-6-6 6-6'], right: ['m9 18 6-6-6-6'],
+    open: ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
+    help: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20', 'M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3', 'M12 17h.01'],
+    claim: ['m3 11 18-5v12L3 14v-3z', 'M11.6 16.8a3 3 0 1 1-5.8-1.6'],
+    hand: ['M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2', 'M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2', 'M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8', 'M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'],
+    bulb: ['M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5', 'M9 18h6', 'M10 22h4'],
+    book: ['M12 7v14', 'M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z'],
+    link: ['M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'],
+    scale: ['m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z', 'm2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z', 'M7 21h10', 'M12 3v18', 'M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2'],
+    ...Object.fromEntries(Object.entries({ smile: ['M8 14s1.5 2 4 2 4-2 4-2'], frown: ['M16 16s-1.5-2-4-2-4 2-4 2'], meh: ['M8 15h8'], laugh: ['M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z'], angry: ['M16 16s-1.5-2-4-2-4 2-4 2', 'M7.5 8 10 9', 'm14 9 2.5-1'] }).map(([k, v]) => [k, ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20', ...v, ...(k === 'angry' ? ['M9 10h.01', 'M15 10h.01'] : ['M9 9h.01', 'M15 9h.01'])]])),
+    user: ['M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2', 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8'],
+    copy: ['M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2', 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],
+    shapes: ['M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z', 'M4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1', 'M17.5 14a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7'],
+    image: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2', 'M9 7a2 2 0 1 0 0 4 2 2 0 0 0 0-4', 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'],
+    fit: ['M3 7V5a2 2 0 0 1 2-2h2', 'M17 3h2a2 2 0 0 1 2 2v2', 'M21 17v2a2 2 0 0 1-2 2h-2', 'M7 21H5a2 2 0 0 1-2-2v-2', 'M8 8h8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1'], reload: ['M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8', 'M21 3v5h-5'], stop: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2'],
+  };
+  function icon(name, more = '') {
+    const s = document.createElementNS(SVG, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', `icon ${more}`.trim()); s.setAttribute('aria-hidden', 'true');
+    for (const d of ICONS[name]) { const p = document.createElementNS(SVG, 'path'); p.setAttribute('d', d); s.append(p); }
+    return s;
+  }
+
+  // The light always finishes its lap: a post with many pages of replies loads in several steps, and a new light for each step would start again at the corner.
+  // The light is a line on the border, so that it bends around the corners. Lines of different lengths with the same front make its tail, and the shortest ones are its bright front.
+  const LAP = 2200;
+  function showBusy(n, on) {
+    if (!n?.el) return;
+    const old = n.el.querySelector(':scope > .flare'); n.el.classList.toggle('busy', on);
+    if (old) { clearTimeout(old.end); if (!on) { const rest = LAP - (performance.now() - old.from) % LAP; old.end = setTimeout(() => old.remove(), rest < 700 ? rest + LAP : rest); } } // Near the end of a lap, the next page can still come: one more lap.
+    if (old || !on) return;
+    const s = document.createElementNS(SVG, 'svg'); s.setAttribute('class', 'flare'); s.setAttribute('aria-hidden', 'true');
+    for (const l of [22, 16, 11, 7, 3, 0.6]) { const q = document.createElementNS(SVG, 'rect'); for (const [k, v] of [['width', '100%'], ['height', '100%'], ['rx', 4], ['pathLength', 100]]) q.setAttribute(k, v); q.style.setProperty('--l', `${l}px`); s.append(q); }
+    s.from = performance.now(); n.el.append(s);
+  }
+
+  const CSS = `
+:host { all: initial; position: fixed; inset: 0; z-index: 2147483647; }
+* { box-sizing: border-box; }
+.back { --bg: #f4f4f5; --card: #fff; --text: #18181b; --dim: #62626b; --line: #d4d4d8; --edge: #a1a1aa; --accent: #1a73c7; --mark: #fff1b8; --like: #d01865; --repost: #0b7a4b;
+  --hot: #063f78; --keep: 85%; --warm: #a86200; --amused: #857000; --critical: #b5502a; --angry: #c42f2f; --sarcastic: #8543cf; --worried: #4b6584; --sad: #3f62b8; --hopeful: #1b7f47; --mixed: #b23a86;
+  position: absolute; inset: 0; background: rgb(0 0 0 / .45); font: 13px/1.42 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--text); }
+.back.dark { --bg: #17181c; --card: #24262b; --text: #ececf0; --dim: #a5a7b0; --line: #3d4048; --edge: #656975; --accent: #4aa3ef; --mark: #57490f; --like: #ff5c9e; --repost: #35c287;
+  --hot: #fff; --keep: 74%; --warm: #f0ae48; --amused: #e0d055; --critical: #ff9d70; --angry: #ff6b6b; --sarcastic: #bb95ff; --worried: #a3bad4; --sad: #86a8ff; --hopeful: #5acb8c; --mixed: #f08ac8; }
+.bar { position: relative; z-index: 6; }
+.pane { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; outline: none; }
+.bar [data-tip] { position: relative; }
+.bar [data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: 6; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; line-height: 1.42; color: var(--card); background: var(--text); pointer-events: none; }
+.bar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: var(--card); border-bottom: 1px solid var(--line); border-radius: 0; }
+.find { position: relative; } .hits { position: absolute; right: 8px; top: 5px; color: var(--dim); font-size: 12px; pointer-events: none; font-variant-numeric: tabular-nums; } .find:has(.hits:not([hidden])) input { padding-right: 74px; }
+.bar .count { flex: 1; min-width: 0; display: flex; justify-content: flex-end; } .bar .count[data-tip]:hover::after { left: auto; right: 0; width: 270px; padding: 4px 8px; white-space: normal; }
+.status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
+.news { position: absolute; left: 16px; bottom: 16px; z-index: 4; width: 320px; max-width: calc(100% - 32px); padding: 10px 12px; background: var(--card); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 6px 24px rgb(0 0 0 / .3); overflow-wrap: anywhere; }
+.news b { display: block; margin: 0 26px 3px 0; } .news .row { display: flex; flex-direction: row-reverse; gap: 6px; margin-top: 8px; }
+.news .pic { display: block; width: 100%; height: auto; margin: 6px 0; padding: 0; border: none; } .news .pic img { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 4px; }
+.news .go { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px; background: #1a66b3; color: #fff; font-weight: 600; } .news .go:hover { background: #15568f; text-decoration: none; }
+.news .drop { position: absolute; right: 5px; top: 6px; height: 24px; padding: 0 5px; border-color: transparent; }
+@media (prefers-reduced-motion: no-preference) { .news { animation: rise .25s ease-out; } @keyframes rise { from { opacity: 0; transform: translateY(12px); } } }
+button, input { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 4px; height: 28px; }
+button { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
+button:hover { background: color-mix(in srgb, var(--card) 88%, rgb(127,127,127)); }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input { width: 200px; padding: 0 8px; }
+input::placeholder { color: var(--dim); opacity: 1; }
+[hidden] { display: none !important; }
+.icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.view { background: var(--bg); will-change: transform; user-select: none; -webkit-user-select: none; position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; }
+.view.space, .view.space * { cursor: grab !important; }
+.view.drag, .view.drag * { cursor: grabbing !important; }
+.view.boxing, .view.boxing * { cursor: crosshair !important; }
+.marquee { position: absolute; z-index: 2; border: 1px solid var(--accent); background: color-mix(in srgb, transparent 86%, var(--accent)); pointer-events: none; }
+.view.drag, .view.boxing { user-select: none; -webkit-user-select: none; }
+.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.edges path { vector-effect: non-scaling-stroke; }
+.edges .path { stroke: var(--accent); stroke-width: 3; }
+.card { position: absolute; left: 0; top: 0; width: 280px; padding: 8px 10px 6px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) { .card.new { animation: in .3s ease-out; } @keyframes in { from { opacity: 0; } } }
+.card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:where(.world.tint:not(.marks)) .card.tone { background: color-mix(in oklab, var(--card) var(--keep), var(--tone)); border-color: color-mix(in oklab, var(--card) 45%, var(--tone)); }
+.world.seek .card:not(.hit, .draft) { opacity: .3; }
+.world.only .card:not(.match, .draft, .on, .picked) { opacity: .22; }
+button.does, button.does:hover { position: relative; top: -1px; display: flex; flex: none; height: 16px; padding: 0; border: none; background: none; color: var(--dim); }
+.menu.why { bottom: auto; z-index: 5; width: 316px; padding: 10px 12px; gap: 4px; overflow-wrap: anywhere; }
+.why p { margin: 6px 0 2px; color: var(--dim); } .why .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.menu.why .chips button { height: 24px; padding: 0 6px; font-size: 12px; border: 1px solid var(--line); } .menu.why .chips .on { border-color: var(--accent); background: color-mix(in srgb, var(--card) 80%, var(--accent)); }
+.why .row { display: flex; justify-content: flex-end; gap: 6px; } .menu.why .row button { border: 1px solid var(--line); } .why .go { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px; background: #1a66b3; color: #fff; font-weight: 600; }
+.card.tone button.does { color: var(--tone); }
+.does .icon { width: 16px; height: 16px; }
+.does:hover::after { content: attr(data-tip); position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 2; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; color: var(--card); background: var(--text); pointer-events: none; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-height: 35px; padding: 4px 8px; background: var(--card); border-bottom: 1px solid var(--line); border-radius: 0; }
+.legend button { height: 26px; padding: 0 7px; border-color: transparent; background: none; font-variant-numeric: tabular-nums; }
+.legend button:hover { background: color-mix(in srgb, var(--card) 88%, rgb(127,127,127)); }
+.legend button.on, .bar button.on, .bar button.go { border-color: var(--accent); background: color-mix(in srgb, var(--card) 86%, var(--accent)); }
+.legend b { font-weight: 400; color: var(--dim); }
+.legend .gap { width: 14px; }
+.legend .paint { margin-left: auto; }
+.ppl .no { visibility: hidden; } .ppl i { margin-left: auto; padding-left: 14px; font-style: normal; color: var(--dim); }
+.swatch { width: 12px; height: 12px; border-radius: 3px; background: var(--tone); }
+.card.by { background: color-mix(in oklab, var(--card) 84%, var(--who)); border-color: color-mix(in oklab, var(--card) 35%, var(--who)); }
+.card.hit { background: var(--mark); }
+.card.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.card.picked::before { content: ""; position: absolute; left: -10px; top: -10px; z-index: 1; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.card .check { position: absolute; left: -6px; top: -6px; z-index: 2; width: 12px; height: 12px; stroke: var(--card); stroke-width: 3.5; pointer-events: none; }
+.card:not(.picked) .check { display: none; }
+.card.gone { color: var(--dim); border-style: dashed; padding-bottom: 8px; }
+.who { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.who img { width: 20px; height: 20px; border-radius: 50%; flex: none; }
+.tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border-radius: 4px; font-weight: 600; color: #fff; background: #5d5d66; }
+.time { margin-left: auto; flex: none; color: var(--dim); font-size: 12px; }
+.text { white-space: pre-wrap; }
+.view:not(.far) .card > .text { user-select: text; -webkit-user-select: text; cursor: text; }
+textarea { user-select: text; -webkit-user-select: text; }
+.text::selection, .text ::selection { background: color-mix(in srgb, transparent 65%, var(--accent)); }
+::highlight(tweet-graph-note) { background-color: rgb(255 196 0 / .38); }
+::highlight(tweet-graph-quote) { background-color: rgb(255 196 0 / .38); }
+::highlight(tweet-graph-note-open) { background-color: rgb(255 170 0 / .62); }
+.jot { position: absolute; z-index: 4; width: 268px; padding: 6px 8px 5px; background: var(--card); border: 1px solid var(--line); border-left: 3px solid #f0b400; border-radius: 0 8px 8px 0; box-shadow: 0 4px 16px rgb(0 0 0 / .25); font-size: 14px; }
+.jot textarea { display: block; width: calc(100% - 44px); height: 24px; max-height: 220px; padding: 2px 4px; font: inherit; line-height: 20px; color: inherit; background: none; border: none; outline: none; resize: none; }
+.jot textarea:focus-visible { outline: none; }
+.jot textarea::placeholder { color: var(--dim); opacity: 1; }
+.jot .tools { position: absolute; right: 6px; top: 7px; display: flex; gap: 1px; }
+.jot .tools button { height: 22px; min-width: 21px; padding: 0 3px; justify-content: center; color: var(--dim); border-color: transparent; background: none; }
+.jot .tools button:hover { color: var(--text); background: rgb(127 127 127 / .15); } .jot .tools .sure, .jot .tools .sure:hover { color: #fff; background: #b3261e; }
+.jot .faces { display: flex; flex-wrap: wrap; margin: 4px -4px 0 0; }
+.jot .faces button { flex: 0 0 11.11%; height: 28px; padding: 0; justify-content: center; font-size: 19px; line-height: 1; border: none; border-radius: 6px; background: none; }
+.jot .faces button:hover { background: rgb(127 127 127 / .15); } .jot .faces .on { background: rgb(240 180 0 / .2); box-shadow: inset 0 0 0 1.5px #d99a00; } .jot .faces .more { color: var(--dim); }
+.jot .faces + .faces { max-height: 140px; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 4px; }
+.jot .pics div { height: 56px; max-width: 72px; } .jot p { margin: 5px 4px 0; color: var(--dim); font-size: 12px; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.media { display: flex; gap: 4px; margin-top: 6px; }
+.media a, .media button { flex: 1; min-width: 0; height: 110px; padding: 0; border: none; position: relative; }
+.media.big { flex-direction: column; }
+.media.big a, .media.big button { flex: none; width: 100%; height: auto; }
+.media video { display: block; width: 100%; border-radius: 4px; background: #000; }
+.media .gif { cursor: pointer; }
+.media span .icon { width: 11px; height: 11px; fill: currentColor; }
+.preview { position: absolute; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; padding: 24px 60px; background: rgb(12 12 14 / .92); cursor: zoom-out; }
+.preview img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; cursor: default; }
+.preview button { position: absolute; width: 36px; height: 36px; padding: 0; justify-content: center; color: #fff; background: rgb(60 60 66 / .9); border-color: transparent; }
+.preview button:hover { background: rgb(90 90 98); }
+.preview .x { right: 12px; top: 12px; } .preview .left { left: 12px; top: calc(50% - 18px); } .preview .right { right: 12px; top: calc(50% - 18px); }
+.preview .where { position: absolute; bottom: 8px; color: #ddd; font-size: 12px; }
+.media img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; display: block; }
+.media span { display: inline-flex; align-items: center; gap: 4px; position: absolute; left: 4px; bottom: 4px; padding: 0 5px; border-radius: 4px; color: #fff; background: rgb(0 0 0 / .7); font-size: 12px; }
+.quote { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); }
+.quote .who { margin-bottom: 3px; font-size: 12px; }
+.quote .who img { width: 16px; height: 16px; }
+.said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.who .name { position: relative; display: flex; min-width: 0; height: auto; padding: 0; gap: 6px; border: none; background: none; text-align: left; }
+.name:hover::after { content: attr(data-handle); position: absolute; left: 0; bottom: calc(100% + 5px); z-index: 2; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; color: var(--card); background: var(--text); pointer-events: none; }
+.card:hover { z-index: 1; }
+/* A small light runs around the border of a post while its replies load. */
+.card:has(> .flare) { border-color: color-mix(in srgb, var(--line) 55%, var(--accent)); }
+.flare { position: absolute; left: -1px; top: -1px; width: calc(100% + 2px); height: calc(100% + 2px); overflow: visible; pointer-events: none; fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 9px var(--accent)); }
+.flare rect { opacity: .3; stroke-dasharray: var(--l) calc(100px - var(--l)); }
+.flare rect:nth-child(5) { stroke: color-mix(in srgb, var(--accent) 30%, var(--hot)); stroke-width: 3; opacity: .85; } .flare rect:nth-child(6) { stroke: var(--hot); stroke-width: 4; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) { .flare rect { animation: round ${LAP}ms linear infinite; } @keyframes round { from { stroke-dashoffset: var(--l); } to { stroke-dashoffset: calc(var(--l) - 100px); } } }
+@media (prefers-reduced-motion: reduce) { .flare { display: none; } }
+.foot { display: flex; align-items: center; justify-content: space-between; margin: 5px -5px 0; color: var(--dim); font-size: 12px; }
+.foot .icon { width: 15px; height: 15px; }
+.foot button { margin: 0; height: 26px; padding: 0 5px; gap: 4px; color: inherit; border-color: transparent; background: none; font-variant-numeric: tabular-nums; }
+.foot.full button { padding: 0 1px; gap: 3px; }
+.foot button:hover { color: var(--accent); background: color-mix(in srgb, var(--card) 88%, var(--accent)); }
+.foot .heart:hover, .foot .heart.done { color: var(--like); } .foot .repost:hover, .foot .repost.done { color: var(--repost); } .foot .bookmark.done { color: var(--accent); }
+.foot .heart.done .icon, .foot .bookmark.done .icon { fill: currentColor; }
+.foot button > span:empty { display: none; }
+.tiny .foot, .tiny .time { visibility: hidden; }
+.foot button:disabled { opacity: .5; cursor: default; }
+.told { position: absolute; right: 8px; bottom: 38px; z-index: 3; padding: 3px 8px; border-radius: 4px; color: var(--card); background: var(--text); font-size: 12px; pointer-events: none; }
+.menu { position: absolute; bottom: 38px; z-index: 3; display: flex; flex-direction: column; padding: 3px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 16px rgb(0 0 0 / .2); }
+.menu button { border: none; justify-content: flex-start; }
+.menu button:focus-visible { outline-offset: -2px; }
+.menu.all { bottom: auto; z-index: 4; }
+.menu.copy { z-index: 7; }
+.box { margin-top: 0; cursor: default; }
+.box textarea { display: block; width: 100%; min-height: 62px; overflow: hidden; padding: 6px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; resize: none; }
+.box textarea::placeholder { color: var(--dim); opacity: 1; }
+textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.box .note { margin-top: 6px; }
+.box .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 6px 0 2px; }
+.box .go { background: #1a66b3; border-color: #1a66b3; color: #fff; font-weight: 600; }
+.box .go:hover { background: #15568f; }
+.box .row button { padding: 0 7px; }
+.box button:disabled { opacity: .55; cursor: default; }
+.card.draft, .card.draft.on { border: 2px dotted var(--accent); box-shadow: none; }
+.box .row > :first-child { margin-right: auto; }
+.pics { display: flex; gap: 4px; margin-top: 6px; }
+.pics div { position: relative; flex: 1; min-width: 0; max-width: 128px; height: 80px; }
+.pics img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; display: block; }
+.pics .look { width: 100%; height: 100%; padding: 0; border: none; cursor: zoom-in; }
+.pics button:not(.look) { position: absolute; right: 3px; top: 3px; width: 22px; height: 22px; padding: 0; justify-content: center; }
+.time a { color: inherit; }
+.msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: 380px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; cursor: default; }
+.msg button { margin-top: 10px; }
+@media (max-width: 640px) { input { width: 110px; } }`;
+
+  const host = document.createElement('div');
+  const shadow = host.attachShadow({ mode: 'open' });
+  const sheet = new CSSStyleSheet(); sheet.replaceSync(CSS); shadow.adoptedStyleSheets = [sheet];
+
+  const statusEl = el('div', { className: 'status', role: 'status' }, status), countEl = el('div', { className: 'count' }, statusEl);
+  const search = el('input', { type: 'search', placeholder: 'Search posts', 'aria-label': 'Search posts', oninput: runSearch, onkeydown: e => { if (e.key === 'Enter') nextHit(e.shiftKey ? -1 : 1); } });
+  const hitEl = el('span', { className: 'hits', hidden: true }), find = el('div', { className: 'find' }, search, hitEl);
+  let newsTimer = 0; // Looks each minute if five minutes have passed, and only while the tab is visible.
+  const elsewhere = () => !!homeId && startId !== homeId; // Another thread shows, for example the updates.
+  const backBtn = el('button', { onclick: e => { if (e.detail > 1) return; if (elsewhere()) openThread(homeId); else close(); } }, icon('left'), 'Back');
+  const nameBack = () => { const t = elsewhere() ? 'Back to the first thread' : 'Back to X'; backBtn.setAttribute('aria-label', t); backBtn.setAttribute('data-tip', t); };
+  const newsEl = el('div', { className: 'news', hidden: true, role: 'status' });
+  const byBtn = el('button', { hidden: true, onclick: () => showAuthor(null) }), pickBtn = el('button', { hidden: true, onclick: () => clearPicked() });
+  const stopBtn = el('button', { onclick: () => { if (running) stopped = true; else if (finished || paused) reloadAll(); else run(); } }, icon('stop')), moreBtn = el('button', { className: 'go', hidden: true, onclick: () => run() }, icon('play'), 'Continue');
+  const ib = (name, label, fn) => el('button', { 'aria-label': label, onclick: fn }, icon(name));
+  const edges = document.createElementNS(SVG, 'svg'); edges.setAttribute('class', 'edges');
+  const allEdges = document.createElementNS(SVG, 'path'), pathEdges = document.createElementNS(SVG, 'path'), quoteEdges = document.createElementNS(SVG, 'path');
+  quoteEdges.setAttribute('stroke-dasharray', '6 5');
+  pathEdges.setAttribute('class', 'path'); edges.append(allEdges, quoteEdges, pathEdges);
+  const legend = el('div', { className: 'legend', hidden: true, role: 'group', 'aria-label': 'Kinds of posts' });
+  const kindsBtn = el('button', { onclick: () => { kindsOn = !kindsOn; only = null; try { localStorage.setItem('tweet-graph-kinds', kindsOn ? 'on' : 'off'); } catch { /* storage is blocked */ } paintKinds(); } }, icon('shapes')); kindsBtn.setAttribute('aria-label', 'Kinds of posts'); kindsBtn.setAttribute('data-tip', 'Kinds of posts');
+  const peopleBtn = el('button', { className: 'people', hidden: true, 'aria-haspopup': 'menu', onpointerdown: e => { if (e.button) return; e.preventDefault(); const again = menu?.classList.contains('ppl'); closeMenu(); if (!again) openPeople(); }, onclick: e => { if (!e.detail && !menu) openPeople(); } });
+  const tipped = b => { b.setAttribute('data-tip', b.getAttribute('aria-label')); return b; };
+  const copyBtn = tipped(ib('copy', 'Copy the posts as text', () => openCopy()));
+  const world = el('div', { className: 'world' }, edges);
+  const view = el('div', { className: 'view' }, world);
+  const pane = el('div', { className: 'pane', tabIndex: -1, role: 'dialog', 'aria-label': 'Thread graph' },
+    el('div', { className: 'bar' }, backBtn, find, peopleBtn, kindsBtn, copyBtn, stopBtn, tipped(ib('fit', 'Show the whole thread', fit)),
+      ib('minus', 'Zoom out', () => zoom(1 / 1.3)), ib('plus', 'Zoom in', () => zoom(1.3)), byBtn, pickBtn, countEl, moreBtn), legend, view, newsEl);
+  const back = el('div', { className: 'back', onpointerdown: e => { if (e.target === back) { e.preventDefault(); pane.focus({ preventScroll: true }); } } }, pane);
+  const bg = (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || []).map(Number);
+  const pageDark = bg.length >= 3 && bg[3] !== 0 ? bg[0] + bg[1] + bg[2] < 384 : /dark/.test(getComputedStyle(document.documentElement).colorScheme);
+  back.classList.toggle('dark', pageDark);
+  shadow.append(back);
+
+  function setStatus(s, tip = '') { status = s; statusEl.textContent = s; if (tip) countEl.setAttribute('data-tip', tip); else countEl.removeAttribute('data-tip'); }
+  function updateButtons() {
+    const [sign, text] = running ? ['stop', 'Stop loading'] : finished || paused ? ['reload', 'Reload all'] : ['play', 'Continue loading'];
+    stopBtn.replaceChildren(icon(sign)); stopBtn.setAttribute('aria-label', text); stopBtn.setAttribute('data-tip', text); moreBtn.hidden = !paused;
+  }
+  // The thread as plain text, for a chat with an AI or for notes. Each post has a number and names the post that it answers.
+  // Each conversation stands together: a post, then the replies below it, oldest first.
+  function threadText(withLabels) {
+    const some = pickedPosts().length > 0, order = [], stack = [nodes.get(rootId)];
+    while (stack.length) { const n = stack.pop(); if (!n) continue; if (isPost(n) && (!some || picked.has(n.id))) order.push(n); stack.push(...n.children.filter(c => !c.draft).sort((a, b) => b.time - a.time)); }
+    const number = new Map(order.map((n, i) => [n.id, i + 1])), day = n => n.time ? new Date(n.time).toISOString().slice(0, 16).replace('T', ' ') : '', links = n => n.links.reduce((t, u) => t.replace(u.url, u.expanded_url || u.url), n.text), pc = v => `${Math.round(v * 100)}%`;
+    const label = n => {
+      const mine = labels[n.id]; if (!handNet || !n.text.trim()) return '';
+      const r = handNet(wordsOf(n)), net = `${r.act} ${pc(r.actSure)}${r.known ? '' : ' (not sure)'}, ${r.tone} ${pc(r.toneSure)}${r.felt ? '' : ' (not sure)'}`;
+      return `\nLabel: ${mine ? `${mine.join(', ')} (chosen by a person; the net said ${net})` : net}`;
+    };
+    const one = n => {
+      const up = nodes.get(n.parent), to = n.id === rootId || !up ? '' : `, ${n.quote ? 'quotes' : 'replies to'} ${number.has(up.id) ? `[${number.get(up.id)}]` : up.missing ? 'a post that is not available' : `@${up.handle} (not in this list)`}`;
+      const media = n.media.map(m => m.gif ? '[GIF]' : m.video ? '[video]' : '[photo]').join(' '), quoted = n.quoted ? `\nQuotes @${n.quoted.handle}: ${n.quoted.text.replace(/\s+/g, ' ')}` : '';
+      return `[${number.get(n.id)}] ${n.name} (@${n.handle})${to} · ${day(n)} UTC · ${n.likes || 0} likes${withLabels ? ` · id ${n.id}` : ''}${withLabels ? label(n) : ''}\n${[links(n), media].filter(Boolean).join('\n')}${quoted}`;
+    };
+    return { count: order.length, text: `Thread on X: ${postUrl(nodes.get(rootId))}\n${some ? `${order.length} selected posts` : `${order.length} posts`}. Each post has a number in brackets, its author, the post that it answers, the time and the likes.${withLabels ? ' "Label" is the guess of a small neural net: what the post does and how it sounds.' : ''}\n\n${order.map(one).join('\n\n')}\n` };
+  }
+  // The selected posts, or the whole thread.
+  function copyItems() {
+    const many = pickedPosts().length, what = many ? nPosts(many).replace('post', 'selected post') : 'the thread';
+    const item = (text, withLabels) => el('button', { role: 'menuitem', onclick: async () => {
+      closeMenu(); const t = threadText(withLabels), say = s => { copyBtn.replaceChildren(icon('check'), s); setTimeout(() => copyBtn.replaceChildren(icon('copy')), 1800); };
+      try { await navigator.clipboard.writeText(t.text); say(`Copied ${nPosts(t.count)}`); } catch { say('Not allowed'); }
+      if (!closed) pane.focus({ preventScroll: true });
+    } }, icon('copy'), text);
+    return [item(`Copy ${what}`, false), handNet && item(`Copy ${what} with labels`, true)].filter(Boolean);
+  }
+  function openCopy() {
+    const again = menu?.classList.contains('copy'); closeMenu(); if (again || !rootId) return;
+    menu = el('div', { className: 'menu all copy', role: 'menu' }, ...copyItems()); pane.append(menu);
+    const p = pane.getBoundingClientRect(), b = copyBtn.getBoundingClientRect(); menu.style.top = `${b.bottom - p.top + 4}px`; menu.style.left = `${Math.max(4, Math.min(b.left - p.left, p.width - menu.offsetWidth - 4))}px`; menu.firstChild.focus({ preventScroll: true });
+  }
+  // Shows another thread in the same graph. The button at the left goes back to the first one.
+  let homeId = null, moving = false; nameBack();
+  async function openThread(id, focus) {
+    if (moving || closed || sending) return;
+    moving = true; stopped = true;
+    try {
+      await until(() => !running, 15000); if (closed || running) return;
+      if (rootId && connected) await savePosts();
+      homeId ||= rootId; byHandle = only = people = lineEnd = selected = clicked = null; search.value = ''; runSearch(null);
+      emptyGraph(id); nameBack(); stopBtn.hidden = false;
+      run().then(() => { if (focus && nodes.has(focus) && !closed) select(focus); });
+    } finally { moving = false; }
+  }
+  async function reloadAll() {
+    await forgetPosts(rootId);
+    if (closed) return;
+    emptyGraph(rootId); run();
+  }
+  function emptyGraph(id) {
+    for (const n of nodes.values()) n.el?.remove();
+    nodes.clear(); received.clear(); verified.clear(); goneIds.clear(); expanded.clear(); seenCursors.clear(); queue.length = 0; shown = []; closeJot(); clearPicked();
+    startId = id; rootId = null; connected = paused = false; savedCount = 0; camera.set = false; drafts.clear(); notes.clear(); drawEdges(); paintKinds();
+  }
+  function showMessage(text, reload) {
+    setStatus('');
+    stopBtn.hidden = true;
+    view.append(el('div', { className: 'msg' }, text, reload && el('div', {}, el('button', { onclick: () => location.reload() }, 'Reload the page'))));
+  }
+
+  // Each new author gets a hue far from the authors before, and one of three brightness levels. So people next to each other look different.
+  const colors = new Map();
+  function color(handle) {
+    if (!colors.has(handle)) { const i = colors.size; colors.set(handle, `oklch(${[0.47, 0.38, 0.53][i % 3]} ${[0.13, 0.11, 0.14][i % 3]} ${(250 + i * 137.5) % 360})`); }
+    return colors.get(handle);
+  }
+  const short = n => { const [d, u] = n >= 999500 ? [1e6, 'M'] : n >= 1e3 ? [1e3, 'K'] : [1, '']; return u ? (n / d).toFixed(n / d < 99.95 ? 1 : 0) + u : String(n); };
+  const dayOf = [undefined, 'numeric'].map(year => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year })), thisYear = new Date().getFullYear();
+  const when = ms => ms ? dayOf[+(new Date(ms).getFullYear() !== thisYear)].format(ms) : '';
+  const postUrl = n => `${location.origin}/${n.handle || 'i'}/status/${n.id}`;
+
+  function richText(n) {
+    const out = []; let rest = n.text;
+    const urls = new Map(n.links.map(u => [u.url, u]));
+    for (const part of rest.split(/(https:\/\/t\.co\/\w+)/)) {
+      const u = urls.get(part);
+      const target = u && /^https?:/.test(u.expanded_url || '') ? u.expanded_url : part;
+      out.push(/^https:\/\/t\.co\//.test(part) ? away(target, {}, u?.display_url || part) : part);
+    }
+    return out;
+  }
+
+  // The picture and name of an author. The handle shows on hover. A press marks all posts of the author.
+  function author(n) {
+    const tag = el('span', { className: 'tag' }, n.name);
+    tag.style.background = color(n.handle);
+    return [el('button', { className: 'name', 'data-handle': `@${n.handle}`, 'aria-label': `${n.name}, show all posts by this author`, onclick: () => showAuthor(n.handle === byHandle ? null : n.handle) },
+      n.avatar && el('img', { src: n.avatar, alt: '', draggable: false }), tag)];
+  }
+
+  // ---------- Marked posts ----------
+  // `byHandle` is the author whose posts have a tint. `picked` holds the posts that the user chose with Shift and a click.
+  let byHandle = null, clicked = null;
+  const picked = new Set();
+  const pickedPosts = () => shown.filter(n => picked.has(n.id) && isPost(n));
+  const nPosts = k => `${k} ${k === 1 ? 'post' : 'posts'}`;
+  function showAuthor(handle) { byHandle = handle; paintMarks(); }
+  // Shows the kinds on the cards, and counts them in the legend. A press on a kind in the legend dims all other posts.
+  let legendNow = '';
+  function labelIcon(n, k) { const does = k.does || 'link', tip = [does[0].toUpperCase() + does.slice(1), k.sounds].filter(Boolean).join(' · '), b = el('button', { className: 'does', 'aria-label': tip, 'data-tip': tip, onclick: () => openLabel(n, b) }, icon(signOf(k))); return b; }
+  // People: the posts by the people that the user follows, by followers, or by both.
+  const PEOPLE = { follows: ['People I follow', n => n.follows], followers: ['People who follow me', n => n.followsMe], mutuals: ['Mutuals', n => n.follows && n.followsMe], any: ['Any of these', n => n.follows || n.followsMe] };
+  let people = null;
+  function openPeople() {
+    const count = k => new Set(shown.filter(n => isPost(n) && PEOPLE[k][1](n)).map(n => n.handle)).size, choose = k => { closeMenu(); people = k; paintKinds(); pane.focus({ preventScroll: true }); };
+    menu = el('div', { className: 'menu all copy ppl', role: 'menu' }, ...[null, ...Object.keys(PEOPLE)].map(k => { const b = el('button', { role: 'menuitemradio', 'aria-checked': people === k, className: people === k ? 'on' : '', onclick: () => choose(k) }, icon('check', people === k ? '' : 'no'), k ? PEOPLE[k][0] : 'Everyone', k && el('i', {}, count(k))); b.choose = () => choose(k); return b; }));
+    pane.append(menu); const p = pane.getBoundingClientRect(), b = peopleBtn.getBoundingClientRect(); menu.style.top = `${b.bottom - p.top + 4}px`; menu.style.left = `${Math.max(4, Math.min(b.left - p.left, p.width - menu.offsetWidth - 4))}px`; menu.querySelector('.on').focus({ preventScroll: true });
+    // As in a native menu: press, drag to an entry, release. A release on the button keeps the menu open.
+    const mine = menu, up = e => { const at = shadow.elementFromPoint(e.clientX, e.clientY)?.closest?.('.ppl button'); if (menu !== mine) return; if (at) at.choose(); else if (!peopleBtn.contains(shadow.elementFromPoint(e.clientX, e.clientY))) closeMenu(); };
+    window.addEventListener('pointerup', up, { once: true });
+  }
+  function paintKinds() {
+    const count = {}, on = kindsOn && !!handNet, tied = shown.some(n => isPost(n) && n.follows !== undefined);
+    for (const n of shown) {
+      if (!isPost(n)) { n.showLabel?.(); continue; }
+      const k = on ? kindOf(n) : null, does = k?.does || null, sounds = k?.sounds || null, link = k?.link ? 'link' : null;
+      for (const x of [does, sounds, link]) if (x) count[x] = (count[x] || 0) + 1;
+      n.el.classList.toggle('match', (!only || does === only || sounds === only || link === only) && (!people || !!PEOPLE[people][1](n)));
+      const key = `${does} ${sounds} ${k?.second} ${link}`;
+      if (n.kindShown === key && n.kindEl === n.el) continue;
+      n.kindShown = key; n.kindEl = n.el;
+      n.el.classList.toggle('tone', !!sounds);
+      if (sounds) n.el.style.setProperty('--tone', `var(--${sounds})`);
+      const who = n.el.querySelector(':scope > .who'); who.querySelector('.does')?.remove();
+      if (does || link) who.append(labelIcon(n, k));
+    }
+    world.classList.toggle('only', !!(only || people)); kindsBtn.hidden = !handNet; kindsBtn.classList.toggle('on', on); kindsBtn.setAttribute('aria-pressed', on); legend.hidden = !on;
+    peopleBtn.hidden = !tied; peopleBtn.classList.toggle('on', !!people); peopleBtn.setAttribute('aria-label', `Show posts by: ${people ? PEOPLE[people][0] : 'Everyone'}`); if (peopleBtn.lastChild?.data !== (people ? PEOPLE[people][0] : undefined) || !peopleBtn.firstChild) peopleBtn.replaceChildren(icon('user'), ...(people ? [PEOPLE[people][0]] : []));
+    world.classList.toggle('tint', on && tint);
+    const now = JSON.stringify([count, only, tint]); if (now === legendNow) return;
+    legendNow = now;
+    const focus = legend.contains(shadow.activeElement) && shadow.activeElement.dataset.kind;
+    const item = (x, sign) => { const b = el('button', { className: only === x ? 'on' : '', 'data-kind': x, 'aria-pressed': only === x, onclick: () => { only = only === x ? null : x; paintKinds(); } }, sign, x[0].toUpperCase() + x.slice(1), el('b', {}, count[x])); b.style.setProperty('--tone', `var(--${x})`); return b; };
+    const most = list => list.filter(x => count[x] || only === x).sort((a, b) => (count[b] || 0) - (count[a] || 0));
+    legend.replaceChildren(...most(Object.keys(DOES).filter(x => x !== 'link')).map(x => item(x, icon(DOES[x]))), ...most(['link']).map(x => item(x, icon('link'))), el('span', { className: 'gap' }), ...most(SOUNDS).map(x => item(x, el('span', { className: 'swatch' }))), 
+      el('button', { className: `paint${tint ? ' on' : ''}`, 'data-kind': 'paint', 'aria-pressed': tint, onclick: () => { tint = !tint; try { localStorage.setItem('tweet-graph-tint', tint ? 'on' : 'off'); } catch { /* storage is blocked */ } paintKinds(); } }, 'Color the cards'));
+    if (focus) legend.querySelector(`[data-kind=${focus}]`)?.focus({ preventScroll: true });
+  }
+  function clearPicked() { picked.clear(); paintMarks(); }
+  // The post that the user clicked before is the first one of the selection, as in a list of files.
+  const firstPick = () => clicked && clicked === selected && nodes.has(clicked) && isPost(nodes.get(clicked)) ? clicked : null;
+  function pick(n) {
+    const first = !picked.size && firstPick();
+    if (first && first !== n.id) picked.add(first);
+    if (!picked.delete(n.id)) picked.add(n.id);
+    clicked = null;
+    paintMarks();
+  }
+  function paintMarks() {
+    let by = 0;
+    for (const n of shown) {
+      const mine = !!byHandle && isPost(n) && n.handle === byHandle, on = picked.has(n.id);
+      if (mine) by++;
+      n.el.classList.toggle('by', mine);
+      if (mine) n.el.style.setProperty('--who', pageDark ? color(n.handle).replace(/[\d.]+/, '0.75') : color(n.handle));
+      if (on && !n.el.querySelector(':scope > .check')) n.el.append(icon('check', 'check'));
+      n.el.classList.toggle('picked', on);
+    }
+    world.classList.toggle('marks', !!byHandle);
+    byBtn.hidden = !byHandle;
+    if (byHandle) { byBtn.replaceChildren(`@${byHandle} · ${nPosts(by)}`, icon('x')); byBtn.setAttribute('aria-label', `@${byHandle}, ${nPosts(by)}. Remove the mark`); }
+    const count = pickedPosts().length;
+    pickBtn.hidden = !count;
+    pickBtn.replaceChildren(`${count} selected`, icon('x')); pickBtn.setAttribute('aria-label', `${count} selected. Clear the selection`);
+  }
+  function openPickedMenu(e) {
+    closeMenu();
+    menu = el('div', { className: 'menu all', role: 'menu' }, ...copyItems(), el('button', { role: 'menuitem', onclick: () => { closeMenu(); pane.focus({ preventScroll: true }); clearPicked(); } }, icon('x'), 'Clear the selection'));
+    pane.append(menu);
+    const box = pane.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(e.clientX - box.left, box.width - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(e.clientY - box.top, box.height - menu.offsetHeight - 4))}px`;
+    menu.firstChild.focus({ preventScroll: true });
+  }
+  // A press on a photo opens it large. A press on a video plays it in the card, which grows to fit it.
+  // A GIF plays at full size from the start, and a press pauses it. Only the GIFs inside the view play.
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function gifBox(m) {
+    const film = el('video', { src: m.play, poster: m.src + '?name=small', loop: true, muted: true, playsInline: true, preload: 'none' });
+    film.style.aspectRatio = `${m.w} / ${m.h}`;
+    const sign = el('span', {}), b = el('button', { className: 'gif', onclick: () => { m.paused = !(m.paused ?? calm); b.sync(true); } }, film, sign);
+    b.sync = inView => {
+      const stop = m.paused ?? calm;
+      if (stop || !inView) film.pause(); else film.play().catch(() => {});
+      sign.replaceChildren(icon(stop ? 'play' : 'pause'), 'GIF'); b.setAttribute('aria-label', stop ? 'Play the GIF' : 'Pause the GIF');
+    };
+    b.sync(false);
+    return b;
+  }
+  function mediaBox(n) {
+    const box = el('div', { className: 'media' });
+    const play = async (m, i) => {
+      // A post that was saved by an earlier version has no address for its video. This asks X for the post again.
+      if (!m.play) { try { await step(n.id); } catch { /* the link below still works */ } }
+      if (!m.play) { window.open(postUrl(n), '_blank', 'noopener'); return; }
+      n.big = !m.gif; draw(); remeasure(n);
+      if (m.gif) box.children[i].sync(true); else box.children[i].play?.().catch(() => {});
+    };
+    const draw = () => {
+      const big = n.big || n.media.some(m => m.gif && m.play);
+      box.classList.toggle('big', !!big);
+      box.replaceChildren(...n.media.slice(0, 4).map((m, i) => {
+        const shape = e => { if (big) e.style.aspectRatio = `${m.w} / ${m.h}`; return e; };
+        if (m.gif && m.play) return gifBox(m);
+        const still = shape(el('img', { src: `${m.src}?name=small`, alt: m.video ? 'Video in the post' : 'Photo in the post', draggable: false }));
+        if (m.video && n.big) return shape(el('video', { src: m.play, poster: m.src + '?name=small', controls: true, playsInline: true }));
+        return el('button', { 'aria-label': m.video ? 'Play the video' : 'Show the photo', onclick: () => {
+          if (!m.video) { openPreview(n.media.filter(x => !x.video), m); return; }
+          play(m, i);
+        } }, still, m.video && el('span', {}, icon('play'), m.gif ? 'GIF' : 'Play'));
+      }));
+    };
+    draw();
+    let drawn = n.media.map(m => m.play).join();
+    n.drawMedia = () => { const now = n.media.map(m => m.play).join(); if (now !== drawn && !n.big) { drawn = now; draw(); n.h = measure(n); } };
+    return box;
+  }
+  let preview = null;
+  function openPreview(photos, first) {
+    let at = photos.indexOf(first);
+    const back0 = shadow.activeElement, img = el('img', { alt: '' }), where = el('span', { className: 'where' });
+    const show = d => { at = (at + d + photos.length) % photos.length; img.src = photos[at].blob ? photos[at].src : `${photos[at].src}?name=large`; img.alt = `Photo ${at + 1} of ${photos.length}`; where.textContent = `${at + 1} of ${photos.length}`; };
+    const end = () => { preview.box.remove(); preview = null; (back0?.isConnected ? back0 : pane).focus({ preventScroll: true }); };
+    const button = (name, label, run) => el('button', { className: name, 'aria-label': label, onclick: e => { e.stopPropagation(); run(); } }, icon(name));
+    const box = el('div', { className: 'preview', role: 'dialog', 'aria-label': 'Photo', onclick: end }, img, button('x', 'Close the photo', end));
+    if (photos.length > 1) box.append(button('left', 'Previous photo', () => show(-1)), button('right', 'Next photo', () => show(1)), where);
+    preview = { box, show, end };
+    show(0); pane.append(box); box.querySelector('.x').focus({ preventScroll: true });
+  }
+  function previewKey(e) {
+    if (e.key === 'Escape') preview.end();
+    else if (e.key === 'ArrowLeft') preview.show(-1);
+    else if (e.key === 'ArrowRight') preview.show(1);
+    else return;
+    e.preventDefault();
+  }
+
+  const quoteCard = q => el('div', { className: 'quote' }, el('div', { className: 'who' }, ...author(q)), el('div', { className: 'said' }, q.text));
+
+  // The row below a post, in the order that X uses.
+  function makeFoot(n) {
+    const item = (name, label, run) => { const b = el('button', { className: name, 'aria-label': label, onclick: run }, icon(name), el('span', {})); return b; };
+    const comment = item('comment', 'Reply', () => reply(n));
+    const repost = item('repost', 'Repost or quote', () => openMenu(n, repost));
+    const quotes = item('quote', 'Load the quotes', () => loadQuotes(n));
+    const heart = item('heart', 'Like', () => act(n, 'like'));
+    const bookmark = item('bookmark', 'Bookmark', () => act(n, 'bookmark'));
+    const share = item('share', 'Copy the link', async () => { try { await navigator.clipboard.writeText(postUrl(n)); tell(share, 'Link copied'); } catch { tell(share, 'The browser did not allow the copy'); } });
+    let before = '';
+    n.showCounts = () => {
+      const now = [n.replies, n.reposts, n.likes, n.quotes, n.quoting, n.liked, n.reposted, n.bookmarked].join(); if (now === before) return;
+      before = now;
+      const put = (b, v) => { b.lastChild.textContent = v ? short(v) : ''; };
+      put(comment, n.replies); put(repost, n.reposts); put(heart, n.likes); put(quotes, n.quotes); heart.parentNode?.classList.toggle('full', heart.parentNode.textContent.length > 12);
+      quotes.hidden = !n.quotes; quotes.disabled = !!n.quoting;
+      for (const [b, on] of [[heart, n.liked], [repost, n.reposted], [bookmark, n.bookmarked]]) { b.classList.toggle('done', !!on); b.setAttribute('aria-pressed', !!on); }
+    };
+    return el('div', { className: 'foot' }, comment, repost, quotes, heart, bookmark, share);
+  }
+  // A short message above a button.
+  function tell(button, text) {
+    const note = el('div', { className: 'told', role: 'status' }, text), card = button.closest('.card');
+    card.querySelector('.told')?.remove(); card.append(note);
+    setTimeout(() => note.remove(), 1800);
+  }
+  let menu = null;
+  function closeMenu() { menu?.remove(); menu = null; }
+  function openMenu(n, button) {
+    const again = menu?.parentNode === n.el;
+    closeMenu(); if (again) return;
+    const pick = (label, run) => el('button', { role: 'menuitem', onclick: () => { closeMenu(); run(); } }, label);
+    menu = el('div', { className: 'menu', role: 'menu' }, pick(n.reposted ? 'Undo repost' : 'Repost', () => act(n, 'repost')), pick('Quote', () => reply(n, true)));
+    menu.style.left = `${button.offsetLeft}px`;
+    n.el.append(menu); menu.firstChild.focus({ preventScroll: true });
+  }
+
+  // Shows the change at once, and takes it back if X does not accept it.
+  const ACTS = { like: ['liked', 'likes'], repost: ['reposted', 'reposts'], bookmark: ['bookmarked', 'bookmarks'] };
+  async function act(n, kind) {
+    if (!cookie('ct0')) { setStatus('Sign in to X first.'); return; }
+    const [flag, number] = ACTS[kind], busy = n.acting ||= new Set();
+    const set = v => { if (!!n[flag] === v) return; n[flag] = v; n[number] = Math.max(0, (n[number] || 0) + (v ? 1 : -1)); n.showCounts(); };
+    let done = !!n[flag];
+    set(!done);
+    if (busy.has(kind)) return; // The loop below sees the new state when the first change is finished.
+    busy.add(kind);
+    try {
+      while (!!n[flag] !== done) { const on = !done; await actOnX(n, kind, on); done = on; }
+      savePosts();
+    } catch (e) { set(done); setStatus(e.message); return e; } finally { busy.delete(kind); }
+  }
+  function makeCard(n) {
+    if (n.draft) return makeDraft(n);
+    if (n.missing) return el('div', { className: 'card gone' }, 'This post is not available.');
+    return el('div', { className: 'card' },
+      el('div', { className: 'who' }, ...author(n), el('span', { className: 'time' }, n.quote && 'Quote · ', away(postUrl(n), { 'aria-label': `Open the post on X, ${when(n.time)}` }, when(n.time) || 'Open'))),
+      n.text && el('div', { className: 'text' }, ...richText(n)),
+      n.media.length > 0 && mediaBox(n),
+      n.quoted && quoteCard(n.quoted),
+      makeFoot(n));
+  }
+
+  // ---------- Notes ----------
+  // A small version of Marginer: the user selects a passage in a post and writes a note, also with pictures. Reply and Quote then start
+  // with each passage as "> passage" and its note below. The note stays on the post, and the two stay the same: a change of one changes the other.
+  // Nothing but the text connects them: the paragraph below "> passage" in a draft is the note. The notes go away when their draft is sent.
+  const notes = new Map(); // Post ID -> [{ from, to, text, note, images }]. The numbers are places in the text of the card.
+  const isEmpty = x => !x.note.trim() && !x.images.length;
+  const saveNotes = id => { const l = notes.get(id) || []; return saveDraft({ id: `note-${id}`, notes: l }, !l.length); }; // They are in the store of the drafts, which can hold pictures.
+  const textOf = n => n?.el?.querySelector(':scope > .text');
+  let jot = null; // The open note: { n, item, box, input }.
+  function rangeOf(box, from, to) {
+    const r = document.createRange(), walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let at = 0, started = false;
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      const end = at + t.length;
+      if (!started && from < end) { r.setStart(t, from - at); started = true; }
+      if (started && to <= end) { r.setEnd(t, to - at); return r; }
+      at = end;
+    }
+    return null;
+  }
+  function paintNotes() {
+    if (!window.Highlight || !window.CSS?.highlights) return;
+    const ranges = [];
+    for (const [id, list] of notes) { const box = textOf(nodes.get(id)); if (box) for (const x of list) { if (box.textContent.slice(x.from, x.to) !== x.text) continue; const r = rangeOf(box, x.from, x.to); if (r) ranges.push(r); } }
+    const put = (name, list) => { if (list.length) window.CSS.highlights.set(name, new Highlight(...list)); else window.CSS.highlights.delete(name); };
+    put('tweet-graph-note', ranges); const now = jot && rangeOf(textOf(jot.n), jot.item.from, jot.item.to); put('tweet-graph-note-open', now ? [now] : []);
+  }
+  // The passages that a text quotes: lines that start with ">", and words between quotation marks. An ellipsis splits a passage.
+  function quotesIn(text) {
+    const lines = (text.match(/^>.*(?:\n>.*)*/gm) || []).map(q => q.replace(/^>[ \t]?/gm, '')), marks = [...text.replace(/^>.*$/gm, '').matchAll(/“([^”]+)”|"([^"]+)"|«([^»]+)»/g)].map(m => m[1] || m[2] || m[3]);
+    return [...lines, ...marks].flatMap(q => q.split(/…|\.{3,}/)).map(q => plain(q).text.trim()).filter(q => q.length > 3);
+  }
+  // Lower case, straight quotation marks and single spaces, with the place of each character in the original text.
+  function plain(t) {
+    let text = ''; const at = [];
+    for (let i = 0; i < t.length; i++) { const c = /\s/.test(t[i]) ? ' ' : /[‘’]/.test(t[i]) ? "'" : /[“”]/.test(t[i]) ? '"' : t[i].toLowerCase()[0]; if (c !== ' ' || !text.endsWith(' ')) { text += c; at.push(i); } }
+    return { text, at };
+  }
+  // Marks in a post what its drafts quote, and what the selected reply quotes. Quotes of all replies at once would be too much.
+  function paintQuotes() {
+    if (!window.Highlight || !window.CSS?.highlights) return;
+    const ranges = [], letter = /[\p{L}\p{N}]/u;
+    for (const n of new Set([...drafts.keys(), selected].map(id => nodes.get(id)))) {
+      const p = n && postOf(n);
+      const box = textOf(p), list = box && !p.draft ? quotesIn(n.draft ? n.draft.text : n.text) : []; if (!list.length) continue;
+      const { text, at } = plain(box.textContent);
+      for (const q of list) for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1)) {
+        const z = i + q.length; if ((letter.test(q[0]) && letter.test(text[i - 1] || '')) || (letter.test(q.at(-1)) && letter.test(text[z] || ''))) continue; // Only whole words.
+        const from = at[i], to = at[z - 1] + 1, x = rangeOf(box, from, to); if (x && !notes.get(p.id)?.some(y => y.from < to && y.to > from)) ranges.push(x); break; // A note already has its mark.
+      }
+    }
+    if (ranges.length) window.CSS.highlights.set('tweet-graph-quote', new Highlight(...ranges)); else window.CSS.highlights.delete('tweet-graph-quote');
+  }
+  function removeNote(n, item) {
+    draftPictures(n, item, l => item.images.forEach(f => dropPicture(l, f)));
+    for (const d of draftsOf(n)) { const t = d.draft.text, f = findNote(t, item); if (f) setDraft(d, t.slice(0, f.a) + t.slice(f.e).trimStart()); }
+    const l = (notes.get(n.id) || []).filter(x => x !== item); if (l.length) notes.set(n.id, l); else notes.delete(n.id); }
+  const asQuote = x => x.text.split('\n').map(l => `> ${l}`.trimEnd()).join('\n');
+  // Finds the passage of a note in the text of a draft: the passage is from `a` to `m`, and the note from `c` to `e`.
+  function findNote(t, x) {
+    const h = asQuote(x); let a = -1; do a = t.indexOf(h, a + 1); while (a >= 0 && ((a && t[a - 1] !== '\n') || !/^(\n|$)/.test(t.slice(a + h.length))));
+    if (a < 0) return null;
+    const m = a + h.length, body = t.slice(m).replace(/^\s+/, ''), c = t.length - body.length;
+    if (!body) return { a, m, c, e: c };
+    if (body[0] === '>') return { a, m, c: m, e: m };
+    // A note can have several paragraphs. The draft then has as many.
+    let end = body.search(/\n\s*>|\s*$/), k = x.note.trim().split(/\n\s*\n/).length;
+    for (const b of body.matchAll(/\n\s*\n/g)) if (!--k) { end = Math.min(end, b.index); break; }
+    return { a, m, c, e: c + end };
+  }
+  const postOf = n => { let p = nodes.get(n.parent); while (p?.draft) p = nodes.get(p.parent); return p; }; // A later draft of a chain answers the same post.
+  const draftsOf = n => [...drafts.keys()].map(id => nodes.get(id)).filter(d => d && postOf(d) === n);
+  function setDraft(n, text) { const d = n.draft; if (d.text === text) return; d.text = text; saveDraft(d); if (n.box) { n.box.input.value = text; n.resize(); n.showLabel(); } }
+  // Changes a note, and the drafts that have its passage.
+  function setNote(n, x, note) {
+    const at = draftsOf(n).map(d => [d, findNote(d.draft.text, x)]); x.note = note; note = note.trim();
+    for (const [d, f] of at) if (f) { const t = d.draft.text; setDraft(d, t.slice(0, f.m) + (note && `\n\n${note}`) + t.slice(f.e)); }
+  }
+  // A new passage goes into the draft that already has passages of this post, or into an empty one, in the order of the post.
+  function addToDraft(n, x) {
+    const others = notes.get(n.id).filter(y => y !== x), d = draftsOf(n).findLast(d => !d.draft.text.trim() || others.some(y => findNote(d.draft.text, y))); if (!d) return;
+    const t = d.draft.text, near = others.map(y => [y, findNote(t, y)]).filter(y => y[1]).sort((a, b) => a[1].a - b[1].a), next = near.find(y => y[0].from > x.from)?.[1], last = near.at(-1)?.[1];
+    setDraft(d, next ? `${t.slice(0, next.a)}${asQuote(x)}\n\n${t.slice(next.a)}` : last ? `${t.slice(0, last.e).trimEnd()}\n\n${asQuote(x)}${t.slice(last.e) || '\n\n'}` : `${asQuote(x)}\n\n`);
+  }
+  // The user wrote in the draft.
+  function readDraft(n) {
+    const p = postOf(n); let changed = false;
+    for (const x of notes.get(p?.id) || []) { const f = findNote(n.draft.text, x), t = f && n.draft.text.slice(f.c, f.e); if (f && t !== x.note.trim()) { x.note = t; changed = true; if (jot?.item === x) jot.input.value = t; } }
+    if (changed) saveNotes(p.id);
+  }
+  const samePicture = (a, b) => a === b || (a.size === b.size && a.type === b.type && a.lastModified === b.lastModified); // The browser gives new objects after a reload.
+  function dropPicture(list, file) { const i = list.findIndex(f => samePicture(f, file)); if (i >= 0) list.splice(i, 1); return i >= 0; }
+  function draftPictures(n, x, change) { for (const d of draftsOf(n)) if (findNote(d.draft.text, x)) { change(d.draft.images); saveDraft(d.draft); d.box?.showPics(); if (d.el) remeasure(d); } }
+  // The start of a draft: the notes that no other draft has.
+  function takeNotes(n) {
+    closeJot();
+    const list = (notes.get(n.id) || []).filter(x => !draftsOf(n).some(d => findNote(d.draft.text, x))).sort((a, b) => a.from - b.from);
+    const text = list.map(x => `${asQuote(x)}${x.note.trim() ? `\n\n${x.note.trim()}` : ''}`).join('\n\n') + (list.length && !list.at(-1).note.trim() ? '\n\n' : '');
+    return { text, images: list.flatMap(x => x.images).slice(0, 4) };
+  }
+  function closeJot() {
+    if (!jot) return;
+    const { n, item, box } = jot; jot = null; box.remove();
+    for (const i of box.querySelectorAll('.pics img')) URL.revokeObjectURL(i.src);
+    saveNotes(n.id); paintNotes();
+  }
+  // The note stands beside the post, so that the text and the buttons of the post stay free.
+  function placeJot() {
+    const r = jot && rangeOf(textOf(jot.n), jot.item.from, jot.item.to); if (!r) return;
+    const at = r.getBoundingClientRect(), p = pane.getBoundingClientRect(), v = view.getBoundingClientRect(), k = jot.n.el.getBoundingClientRect(), b = jot.box, w = b.offsetWidth, h = b.offsetHeight;
+    const right = k.right + 8 + w <= p.right - 8, left = k.left - 8 - w >= p.left + 8, clamp = (x, a, z) => Math.max(a, Math.min(x, z));
+    const x = right ? k.right + 8 : left ? k.left - 8 - w : clamp(at.left, p.left + 8, p.right - w - 8), y = right || left ? at.top - 8 : at.bottom + 8 + h > p.bottom - 8 ? at.top - h - 8 : at.bottom + 8;
+    b.style.left = `${x - p.left}px`; b.style.top = `${clamp(y, v.top + 4, p.bottom - h - 8) - p.top}px`;
+  }
+  // The emoji at the start of a note are its reactions, as in Marginer. The row shows the ones that the user takes most.
+  const FACES = '👍🏼 🤔 🙏🏼 👌🏼 😲 ❤️ 😅 💪🏼'.split(' '), MORE = '😂 🤣 🥹 😍 🥰 😊 😎 🤩 🥳 🫨 🤯 😮 🙃 😬 😕 😢 😭 😡 🤨 🙄 😴 🤓 🫡 🤝 👏🏼 🙌🏼 👎🏼 ✌🏼 🤞🏼 👀 🧠 💡 🔥 ✨ 🎉 💯 ✅ ❌ ❓ ❗ ⭐ 🚀 🎯 📌 🌱 ☀️ 🌈 🍿 ☕ 💀 🤖 👑'.split(' ');
+  let faceUse = {}; try { faceUse = JSON.parse(localStorage.getItem('tweet-graph-emoji') || '{}'); } catch { /* storage is blocked */ }
+  const START = /^(?:\p{Extended_Pictographic}(?:[\ufe0f\u{1f3fb}-\u{1f3ff}]|\u200d\p{Extended_Pictographic})*\s*)+/u;
+  const cut = t => { const m = t.match(START)?.[0] || ''; return [m.match(/\p{Extended_Pictographic}(?:[\ufe0f\u{1f3fb}-\u{1f3ff}]|\u200d\p{Extended_Pictographic})*/gu) || [], t.slice(m.length)]; };
+  // `peek` is for a pointer over a passage: the note shows, and goes away with the pointer. A click keeps it.
+  function openJot(n, item, peek = false) {
+    closeJot();
+    const grow = () => { input.style.height = '24px'; input.style.height = `${Math.min(220, input.scrollHeight)}px`; placeJot(); };
+    const changed = () => { setNote(n, item, input.value); saveNotes(n.id); grow(); showFaces(); };
+    const addPictures = files => {
+      const room = 4 - notes.get(n.id).reduce((q, x) => q + x.images.length, 0);
+      const fresh = files.slice(0, room); item.images.push(...fresh); draftPictures(n, item, l => l.push(...fresh.slice(0, 4 - l.length))); say.textContent = files.length > room ? 'A post can have 4 pictures.' : ''; say.hidden = !say.textContent;
+      saveNotes(n.id); showPics();
+    };
+    const input = el('textarea', { placeholder: 'Comment', 'aria-label': 'Your comment', value: item.note, rows: 1, oninput: changed,
+      onkeydown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); reply(n); } },
+      oncopy: e => { if (input.selectionStart === input.selectionEnd) { e.preventDefault(); e.clipboardData.setData('text/plain', item.text); } }, // Copy still copies the passage.
+      onpaste: e => { const files = pastedPictures(e); if (files.length) { e.preventDefault(); addPictures(files); } } });
+    const say = el('p', { hidden: true, role: 'status' }), pics = el('div', { className: 'pics' }), faces = el('div', { className: 'faces' }), more = el('div', { className: 'faces', hidden: true });
+    const showPics = () => {
+      for (const i of pics.querySelectorAll('img')) URL.revokeObjectURL(i.src);
+      pics.replaceChildren(...item.images.map((file, i) => el('div', {}, el('button', { className: 'look', 'aria-label': `Show picture ${i + 1}`, onclick: () => { const all = [...pics.querySelectorAll('img')].map(x => ({ src: x.src, blob: true })); openPreview(all, all[i]); } }, el('img', { src: URL.createObjectURL(file), alt: `Picture ${i + 1}`, draggable: false })),
+        el('button', { 'aria-label': `Remove picture ${i + 1}`, onclick: () => { item.images.splice(i, 1); draftPictures(n, item, l => dropPicture(l, file)); saveNotes(n.id); showPics(); input.focus({ preventScroll: true }); } }, icon('x')))));
+      pics.hidden = !item.images.length; placeJot();
+    };
+    const top = [...new Set([...Object.keys(faceUse).sort((a, b) => faceUse[b] - faceUse[a]), ...FACES])].slice(0, 8);
+    const face = f => { const on = cut(input.value)[0].includes(f); return el('button', { className: on ? 'on' : '', 'aria-label': f, 'aria-pressed': on, onclick: () => {
+      const [list, rest] = cut(input.value), next = on ? list.filter(x => x !== f) : [...list, f];
+      if (!on) { faceUse[f] = (faceUse[f] || 0) + 1; try { localStorage.setItem('tweet-graph-emoji', JSON.stringify(faceUse)); } catch { /* storage is blocked */ } }
+      input.value = next.join('') + (next.length && rest ? ' ' : '') + rest; changed(); input.focus({ preventScroll: true });
+    } }, f); };
+    const showFaces = () => {
+      const used = cut(input.value)[0].filter(f => !top.includes(f)); // An emoji from the full list stands in the row while it is on.
+      faces.replaceChildren(...[...used, ...top].slice(0, 8).map(face), el('button', { className: 'more', 'aria-label': 'More emoji', 'aria-expanded': !more.hidden, onclick: () => { more.hidden = !more.hidden; showFaces(); placeJot(); } }, icon(more.hidden ? 'plus' : 'minus')));
+      if (!more.hidden) { const at = more.scrollTop; more.replaceChildren(...MORE.filter(f => !top.includes(f)).map(face)); more.scrollTop = at; }
+    };
+    const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: true, hidden: true, onchange: () => { addPictures([...file.files]); file.value = ''; input.focus({ preventScroll: true }); } });
+    // A second press confirms, so that one wrong press does not lose a comment.
+    const drop = el('button', { className: 'drop', 'aria-label': 'Remove the mark and the comment', onclick: () => {
+      if (!isEmpty(item) && !drop.classList.contains('sure')) { drop.classList.add('sure'); drop.textContent = 'Remove?'; setTimeout(() => { drop.classList.remove('sure'); drop.replaceChildren(icon('x')); }, 4000); return; }
+      removeNote(n, item); closeJot(); pane.focus({ preventScroll: true });
+    } }, icon('x'));
+    const box = el('div', { className: 'jot', role: 'dialog', 'aria-label': 'Comment on the text', onpointerdown: () => { if (jot) jot.peek = false; } }, input, el('div', { className: 'tools' }, el('button', { 'aria-label': 'Add a picture', onclick: () => file.click() }, icon('image')), drop), file, pics, say, faces, more);
+    jot = { n, item, box, input, peek }; pane.append(box); showFaces(); showPics(); grow(); paintNotes(); if (!peek) { input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length); }
+  }
+  const selection = () => shadow.getSelection ? shadow.getSelection() : getSelection();
+  // Looks for a new selection after the pointer goes up.
+  function readSelection(n) {
+    const box = textOf(n), sel = selection(); if (!box || !sel?.rangeCount || sel.isCollapsed) return;
+    const r = sel.getRangeAt(0), place = (node, off) => { const q = document.createRange(); q.setStart(box, 0); q.setEnd(node, off); return q.toString().length; }, all = box.textContent;
+    const inside = [r.startContainer, r.endContainer].map(x => box.contains(x)); if (!inside[0] && !inside[1]) return;
+    let from = inside[0] ? place(r.startContainer, r.startOffset) : 0, to = inside[1] ? place(r.endContainer, r.endOffset) : all.length;
+    while (from < to && /\s/.test(all[from])) from++; while (to > from && /\s/.test(all[to - 1])) to--;
+    if (from >= to) return;
+    sel.removeAllRanges();
+    const list = notes.get(n.id) || [], same = list.find(x => x.from === from && x.to === to), item = same || { from, to, text: all.slice(from, to), note: '', images: [] };
+    if (!same) { notes.set(n.id, [...list, item]); addToDraft(n, item); }
+    openJot(n, item);
+  }
+  // Shows the note of the passage under the pointer. The way from the passage to its note counts as part of it.
+  function peekAt(e) {
+    if (e.buttons || (!notes.size && !jot) || (jot && !jot.peek)) return;
+    const card = e.target.closest?.('.card'), n = card && notes.size && shown.find(x => x.el === card), x = n && noteAt(n, e);
+    if (x) { if (jot?.item !== x) openJot(n, x, true); return; }
+    if (!jot) return;
+    const a = jot.box.getBoundingClientRect(), b = rangeOf(textOf(jot.n), jot.item.from, jot.item.to)?.getBoundingClientRect() || a;
+    if (e.clientX < Math.min(a.left, b.left) - 2 || e.clientX > Math.max(a.right, b.right) + 2 || e.clientY < Math.min(a.top, b.top) - 2 || e.clientY > Math.max(a.bottom, b.bottom) + 2) closeJot();
+  }
+  // A click on a marked passage opens its note to write.
+  function noteAt(n, e) {
+    const box = textOf(n); if (!box) return null;
+    return (notes.get(n.id) || []).find(x => [...rangeOf(box, x.from, x.to)?.getClientRects() || []].some(r => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom));
+  }
+
+  // ---------- Reply ----------
+  // Each draft is its own card below the post that it answers. A post can have several drafts, and a draft can answer a draft.
+  // The browser saves drafts with the posts, so that a text is not lost when the graph closes or the tab reloads.
+  const drafts = new Map();
+  const pastedPictures = e => [...e.clipboardData.files].filter(f => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+  let sending = false;
+  async function restoreDrafts() {
+    try { // Version 8 kept the notes in localStorage. This moves them.
+      const old = JSON.parse(localStorage.getItem('tweet-graph-notes') || '{}');
+      for (const id of Object.keys(old)) if (nodes.has(id)) { notes.set(id, old[id].map(x => ({ images: [], ...x }))); await saveNotes(id); delete old[id]; }
+      if (Object.keys(old).length) localStorage.setItem('tweet-graph-notes', JSON.stringify(old)); else localStorage.removeItem('tweet-graph-notes');
+    } catch { /* storage is blocked */ }
+    try { for (const d of await asPromise((await store('readonly', 'drafts')).index('root').getAll(rootId))) { if (d.notes) { const id = d.id.slice(5); if (!notes.has(id)) notes.set(id, d.notes); } else if (!drafts.has(d.id)) drafts.set(d.id, d); } } catch { /* nothing is saved */ }
+    refresh();
+  }
+  async function saveDraft(d, remove) {
+    try { const s = await store('readwrite', 'drafts'); if (remove) s.delete(d.id); else s.put({ ...d, root: rootId }); } catch { /* the draft stays in this page */ }
+  }
+  function attachDrafts() {
+    for (const d of [...drafts.values()].sort((a, b) => a.made - b.made)) {
+      if (!nodes.has(d.id) && nodes.has(d.parent)) nodes.set(d.id, { id: d.id, parent: d.parent, draft: d, quote: !!d.quote, name: '', handle: '', text: '', links: [], media: [], likes: 0, replies: 0, children: [], el: null, h: 0, x: 0, y: 0 });
+    }
+  }
+  const draftsBelow = n => n.children.filter(c => c.draft).flatMap(c => [c, ...draftsBelow(c)]);
+
+  function reply(n, quote = false) {
+    if (!cookie('ct0')) { setStatus('Sign in to X to reply.'); return; }
+    const d = { id: `draft-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, parent: n.id, quote, ...takeNotes(n), made: Date.now() };
+    drafts.set(d.id, d); saveDraft(d);
+    newDraft = d.id;
+    const old = places();
+    refresh(n); // The post stays in its place on the screen, and the draft opens below it.
+    const draft = nodes.get(d.id);
+    reveal(draft);
+    const [px, py] = old.get(n) || [n.x, n.y];
+    old.set(draft, [px, py + draft.y - n.y]);
+    slide(old, n); draft.box.input.focus({ preventScroll: true }); draft.box.input.setSelectionRange(d.text.length, d.text.length);
+  }
+  function removeDraft(n) {
+    for (const c of n.children) if (c.draft) { c.parent = c.draft.parent = n.parent; saveDraft(c.draft); }
+    drafts.delete(n.id); saveDraft(n.draft, true);
+    dropNode(n.id); n.el.remove();
+  }
+
+  // The account button in X's left menu shows who is signed in.
+  function myself() {
+    const b = document.querySelector('[data-testid=SideNav_AccountSwitcher_Button]');
+    const handle = b?.querySelector('[data-testid^=UserAvatar-Container-]')?.dataset.testid.slice('UserAvatar-Container-'.length) || document.querySelector('[data-testid=AppTabBar_Profile_Link]')?.getAttribute('href')?.slice(1);
+    if (!handle) return null;
+    const known = [...nodes.values()].find(n => isPost(n) && n.handle.toLowerCase() === handle.toLowerCase());
+    // In a narrow window the button has no name, so the graph keeps the last one that it saw.
+    const key = `tweet-graph-name-${handle}`;
+    let name = known?.name || b?.innerText.split('\n').map(t => t.trim()).find(t => t && !t.startsWith('@'));
+    try { if (name) localStorage.setItem(key, name); else name = localStorage.getItem(key); } catch { /* storage is blocked */ }
+    return { name: name || `@${handle}`, handle, avatar: known?.avatar || b?.querySelector('img')?.src || '' };
+  }
+  function makeDraft(n) {
+    const d = n.draft;
+    const input = el('textarea', { rows: 3, value: d.text, 'aria-label': 'Your reply' });
+    const pics = el('div', { className: 'pics' }), note = el('div', { className: 'note', role: 'status', hidden: true });
+    const go = el('button', { className: 'go', onclick: () => post(false) }, 'Post');
+    const all = el('button', { onclick: () => post(true) });
+    const more = el('button', { onclick: () => reply(n) }, icon('plus'), 'Add');
+    const discard = el('button', { onclick: () => {
+      // A second press confirms, so that one wrong press does not lose a text.
+      if ((d.text.trim() || d.images.length) && discard.textContent === 'Discard') { discard.textContent = 'Discard it?'; setTimeout(() => { discard.textContent = 'Discard'; }, 4000); return; }
+      const up = nodes.get(n.parent), old = places(); removeDraft(n); refresh(up); slide(old, up); pane.focus({ preventScroll: true });
+    } }, 'Discard');
+    const me = myself();
+    const title = me ? [...author(me), el('span', { className: 'time' }, d.quote ? 'Quote draft' : 'Draft')] : [el('span', { className: 'tag' }, 'Draft')];
+    const quoted = d.quote && nodes.get(n.parent);
+    const box = el('div', { className: 'box' }, input, pics, quoted && quoteCard(quoted), note, el('div', { className: 'row' }, more, discard, all, go));
+    box.input = input;
+    n.box = box;
+    n.buttons = () => {
+      const below = draftsBelow(n).length, up = nodes.get(n.parent);
+      go.hidden = !!up?.draft; go.disabled = sending || !(d.text.trim() || d.images.length);
+      all.hidden = !below || !!up?.draft; all.textContent = `Post all ${below + 1}`; all.disabled = go.disabled;
+      discard.disabled = more.disabled = input.disabled = sending;
+      input.placeholder = d.quote ? 'Add a comment' : up?.draft ? 'Continue your reply' : `Reply to @${up?.handle || ''}`;
+    };
+    n.say = text => { note.textContent = text; note.hidden = !text; remeasure(n); };
+    const resize = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 2}px`; remeasure(n);
+      // Keeps the end of the text in the view while the user writes there.
+      const low = camera.y + (n.y + n.h) * camera.s + 12 - view.clientHeight; if (low > 0 && input.selectionEnd === input.value.length && shadow.activeElement === input) { camera.y -= low; applyCamera(); } else if (shadow.activeElement === input && camera.y + (n.y + n.h) * camera.s < 60) reveal(n); };
+    const showPics = () => {
+      for (const i of pics.querySelectorAll('img')) URL.revokeObjectURL(i.src);
+      pics.replaceChildren(...d.images.map((file, i) => el('div', {}, el('button', { className: 'look', 'aria-label': `Show picture ${i + 1}`, onclick: () => { const all = [...pics.querySelectorAll('img')].map(x => ({ src: x.src, blob: true })); openPreview(all, all[i]); } }, el('img', { src: URL.createObjectURL(file), alt: `Picture ${i + 1}`, draggable: false })),
+        el('button', { 'aria-label': `Remove picture ${i + 1}`, onclick: () => { if (sending) return; d.images.splice(i, 1); const p = postOf(n); for (const x of notes.get(p?.id) || []) if (findNote(d.text, x) && dropPicture(x.images, file)) saveNotes(p.id); saveDraft(d); showPics(); remeasure(n); } }, icon('x')))));
+      pics.hidden = !d.images.length;
+    };
+    // The label of the draft changes while the user writes.
+    n.showLabel = () => {
+      n.el?.querySelector(':scope > .who > .does')?.remove(); if (!n.el || !kindsOn || !handNet || !d.text.trim()) { n.el?.classList.remove('tone'); return; }
+      const r = handNet(wordsOf(n)), k = { does: r.known ? r.act : null, sounds: r.felt ? r.tone : null }; n.el.classList.toggle('tone', !!k.sounds); if (k.sounds) n.el.style.setProperty('--tone', `var(--${k.sounds})`);
+      if (k.does) n.el.querySelector(':scope > .who').append(labelIcon(n, k));
+    };
+    let timer = 0;
+    input.addEventListener('input', () => { d.text = input.value; readDraft(n); paintQuotes(); clearTimeout(timer); timer = setTimeout(() => drafts.has(d.id) && saveDraft(d), 300); resize(); clearTimeout(reading); reading = setTimeout(n.showLabel, 250); });
+    let reading = 0;
+    input.addEventListener('paste', e => {
+      const files = pastedPictures(e);
+      if (!files.length) return;
+      e.preventDefault();
+      const room = 4 - d.images.length;
+      d.images.push(...files.slice(0, room)); saveDraft(d); showPics();
+      n.say(files.length > room ? 'A post can have 4 pictures.' : '');
+    });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !go.hidden) { e.preventDefault(); post(false); }
+      if (e.key === 'Escape') { e.stopPropagation(); pane.focus({ preventScroll: true }); }
+    });
+    showPics(); box.showPics = showPics;
+    n.resize = resize;
+    return el('div', { className: 'card draft' }, el('div', { className: 'who' }, ...title), box);
+
+    async function post(chain) {
+      if (sending || go.disabled) return;
+      const list = chain ? [n, ...draftsBelow(n)] : [n];
+      const empty = list.find(x => !x.draft.text.trim() && !x.draft.images.length);
+      if (empty) { empty.say('This draft is empty.'); select(empty.id); return; }
+      const from = postOf(n); closeJot(); sending = true; refresh();
+      for (const [i, x] of list.entries()) {
+        x.say(list.length > 1 ? `Posting ${i + 1} of ${list.length}…` : 'Posting…');
+        let sent = null, problem = '';
+        try { sent = await sendReply(x.parent, x.draft.text.trim(), x.draft.images, x.draft.quote ? nodes.get(x.parent)?.handle || '?' : null); } catch (e) { problem = e.message; }
+        // Stops at the first problem. The later drafts stay as they are.
+        if (!sent) { sending = false; refresh(); x.say(problem); if (!closed) x.box.input.focus({ preventScroll: true }); return; }
+        const up = nodes.get(x.parent);
+        addPosts([{ ...sent, parent: x.parent, mine: true, quote: !!x.draft.quote }]);
+        if (up && x.draft.quote) up.quotes = (up.quotes || 0) + 1;
+        else if (up) { up.replies++; up.checked = up.replies; }
+        for (const c of x.children) if (c.draft) { c.parent = c.draft.parent = sent.id; saveDraft(c.draft); }
+        drafts.delete(x.id); saveDraft(x.draft, true); dropNode(x.id); x.el.remove();
+        const left = notes.get(from?.id), rest = left?.filter(y => !findNote(x.draft.text, y)); // The notes in the sent text are done.
+        if (left && rest.length < left.length) { if (rest.length) notes.set(from.id, rest); else notes.delete(from.id); saveNotes(from.id); }
+        refresh(up); savePosts();
+      }
+      sending = false; refresh();
+    }
+  }
+  function remeasure(n) { if (n.el) n.h = measure(n); refresh(); }
+
+  // Only one task at a time can move X's page behind the graph. Each one returns the page to the first post.
+  let pageQueue = Promise.resolve(), replyWaits = false;
+  const until = async (test, ms) => { const end = Date.now() + ms; let v; while (!(v = test()) && Date.now() < end) await sleep(20); return v; };
+  function withPage(task) {
+    const result = pageQueue.then(async () => {
+      const home = location.href, scroll = scrollY, focus = shadow.activeElement;
+      const entry = window.navigation?.currentEntry?.key;
+      const atHome = () => location.href === home && (!entry || window.navigation.currentEntry.key === entry);
+      stayUntil = Infinity;
+      // A spare entry with the same address. If X goes back twice, the page is still on this thread and does not load again.
+      history.pushState(history.state, '', home);
+      try { return await task(home); } finally {
+        // X can go back by itself. This waits for that first, and then goes to one exact entry. A second step back could leave the page.
+        await until(() => location.href === home, 400);
+        await sleep(100);
+        if (!atHome()) {
+          if (entry) window.navigation.traverseTo(entry).finished?.catch(() => {}); else history.back();
+          await until(atHome, 3000);
+        }
+        await sleep(300);
+        scrollTo(0, scroll);
+        stayUntil = Date.now() + 5000;
+        if (!closed && !shadow.activeElement) (focus?.isConnected && !focus.disabled ? focus : pane).focus({ preventScroll: true });
+      }
+    });
+    pageQueue = result.catch(() => {});
+    return result;
+  }
+  // While the page works behind the graph, and 5 seconds longer, X may not reload the tab or leave it.
+  let stayUntil = 0;
+  const onNavigate = e => {
+    if (Date.now() > stayUntil || !e.cancelable || e.userInitiated || (e.navigationType !== 'reload' && new URL(e.destination.url).origin === location.origin && e.destination.sameDocument)) return;
+    if (e.canIntercept && e.navigationType === 'push' && e.hashChange) return;
+    e.preventDefault();
+    try { localStorage.setItem('tweet-graph-stopped', `${new Date().toISOString()} ${e.navigationType}`); } catch { /* storage is blocked */ }
+  };
+  window.navigation?.addEventListener('navigate', onNavigate);
+  function openInPage(path, state = {}) {
+    history.pushState({ key: Math.random().toString(36).slice(2, 8), state }, '', path);
+    dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+  }
+  // Calls onSend before each of X's own requests, and onDone with the answer. The request stops if onSend returns false.
+  function watchRequests(onSend, onDone) {
+    const xhr = XMLHttpRequest.prototype, { open, send } = xhr, urls = new WeakMap();
+    xhr.open = function (method, url) { urls.set(this, String(url)); return open.apply(this, arguments); };
+    xhr.send = function (body) {
+      const url = urls.get(this) || '';
+      if (onSend(url, body) === false) { this.abort(); return; }
+      this.addEventListener('load', () => { let json = null; try { json = typeof this.response === 'string' ? JSON.parse(this.response) : this.response; } catch { /* not JSON */ } onDone(url, json); });
+      this.addEventListener('error', () => onDone(url, null));
+      return send.apply(this, arguments);
+    };
+    return () => Object.assign(xhr, { open, send });
+  }
+
+  // X's own button does the work, on the post's page behind the graph. The request stops if it is for another post.
+  async function actOnX(n, kind, on) {
+    const ids = { like: ['like', 'unlike'], repost: ['retweet', 'unretweet'], bookmark: ['bookmark', 'removeBookmark'] }[kind];
+    const [want, opposite] = on ? ids : [ids[1], ids[0]];
+    const names = /\/(?:FavoriteTweet|UnfavoriteTweet|CreateRetweet|DeleteRetweet|CreateBookmark|DeleteBookmark)\b/;
+    replyWaits = true;
+    return withPage(async () => {
+      replyWaits = false;
+      let answer, requests = 0, wrong = false, over = false;
+      const post = () => { const all = [...document.querySelectorAll('article[data-testid=tweet]')].filter(a => a.querySelector(`a[href$="/status/${n.id}"] time`)); return all.length === 1 ? all[0] : null; };
+      const button = id => post()?.querySelector(`[data-testid=${id}]`);
+      const unwatch = watchRequests((url, body) => {
+        if (!names.test(url)) return true;
+        let target; try { const v = JSON.parse(body).variables; target = v.tweet_id || v.source_tweet_id; } catch { /* not readable */ }
+        requests++;
+        if (!over && requests === 1 && target === n.id) return true;
+        wrong = true; return false;
+      }, (url, json) => { if (names.test(url)) answer = json || {}; });
+      try {
+        if (!post()) openInPage(`/${n.handle}/status/${n.id}`);
+        await until(() => button(want) || button(opposite), 8000);
+        const b = button(want);
+        if (!b && button(opposite)) return; // X already has this state.
+        if (!b) throw Object.assign(new Error('X did not show this post. Nothing changed.'), { next: true });
+        if (window.__tweetGraphNoSend) throw new Error('Test: ready to press. Nothing changed.');
+        b.click();
+        if (kind === 'repost') {
+          const confirm = await until(() => document.querySelector(`[data-testid=${on ? 'retweetConfirm' : 'unretweetConfirm'}]`), 3000);
+          if (!confirm) throw new Error('X did not show its repost menu. Nothing changed.');
+          confirm.click();
+        }
+        await until(() => answer || wrong, 10000);
+        if (wrong) throw new Error('X used a different post, so the graph stopped it.');
+        if (!answer) throw new Error('X did not answer. Check the post on X.');
+        if (answer.errors?.length || !answer.data) throw new Error(`X refused: ${answer.errors?.[0]?.message || 'no reason given'}`);
+      } finally { over = true; unwatch(); }
+    });
+  }
+
+  // X's own composer sends the reply, behind the graph. So X's code applies its own checks and limits.
+  // One call presses X's Reply button at most once, and never tries again.
+  // For a quote, `quoteOf` is the handle of the quoted author.
+  async function sendReply(id, text, images = [], quoteOf = null) {
+    replyWaits = true;
+    return withPage(async start => {
+      let home = start; // The page to which X's form returns.
+      replyWaits = false;
+      const find = name => document.querySelector(`[role=dialog] [data-testid=${name}]`);
+      const isSend = url => /\/graphql\/[^/]+\/Create(?:Note)?Tweet\b/.test(url);
+      let answer, requests = 0, wrong = '', over = false;
+      const unwatch = watchRequests((url, body) => {
+        if (!isSend(url)) return true;
+        if (over) return false; // The graph has already reported a problem, so a late request must not post.
+        requests++;
+        if (requests > 1) return false; // X tries again by itself. The first request decides, so that nothing posts twice.
+        let v = null; try { v = JSON.parse(body).variables; } catch { /* not readable */ }
+        const target = quoteOf ? v?.attachment_url?.match(/\/status\/(\d+)/)?.[1] : v?.reply?.in_reply_to_tweet_id, pictures = v?.media?.media_entities?.length || 0;
+        wrong = !v ? 'the request was not readable' : !target ? `it was not a ${quoteOf ? 'quote' : 'reply'}` : target !== id ? 'it was for another post'
+          : quoteOf && v.reply ? 'it was also a reply' : !quoteOf && v.attachment_url ? 'it also quoted a post' : pictures !== images.length ? `it had ${pictures} pictures, not ${images.length}` : '';
+        return !wrong;
+      }, (url, json) => { if (isSend(url)) answer = json || {}; });
+      const dismiss = async () => {
+        if (location.href === home) { await until(() => !find('tweetTextarea_0'), 1500); return; } // X closes it already.
+        find('app-bar-close')?.click();
+        const discard = () => document.querySelector('[data-testid=confirmationSheetDialog] [data-testid=confirmationSheetCancel]');
+        await until(() => discard() || location.href === home, 1500);
+        discard()?.click();
+        await until(() => location.href === home && !find('tweetTextarea_0'), 2000);
+      };
+      try {
+        const from = { fromApp: true, previousPath: new URL(home).pathname };
+        openInPage('/compose/post', quoteOf ? { quotedStatusId: id, ...from } : { inReplyToStatusId: id, isSelfThreadReply: false, ...from });
+        // X can only answer a post that its own page has loaded. The graph also shows saved posts, which X does not know yet.
+        // Then X's form shows no post above the text, and would send a normal post. So this opens the post in X first.
+        const handle = nodes.get(id)?.handle?.toLowerCase();
+        const answers = () => [...document.querySelectorAll('[role=dialog] [data-testid=tweet]')].some(t => handle && t.textContent.toLowerCase().includes(`@${handle}`));
+        if (!quoteOf && await until(() => find('tweetTextarea_0'), 8000) && !await until(answers, 1500)) {
+          await dismiss();
+          openInPage(`/${handle}/status/${id}`);
+          const loaded = () => [...document.querySelectorAll('article[data-testid=tweet]')].some(a => a.querySelector(`a[href$="/status/${id}"] time`));
+          if (!await until(loaded, 8000)) throw new Error('X did not show the post that you answer. Nothing was sent.');
+          home = location.href;
+          openInPage('/compose/post', { inReplyToStatusId: id, isSelfThreadReply: false, fromApp: true, previousPath: location.pathname });
+          await until(() => find('tweetTextarea_0'), 8000);
+          if (!await until(answers, 5000)) throw new Error('X opened its form without the post that you answer. Nothing was sent.');
+        }
+        const box = await until(() => find('tweetTextarea_0'), 8000);
+        if (!box || history.state?.state?.[quoteOf ? 'quotedStatusId' : 'inReplyToStatusId'] !== id) throw new Error('X did not open its reply form. Nothing was sent.');
+        const written = () => [...box.querySelectorAll('[data-block=true]')].map(b => b.textContent).join('\n').replace(/\u00a0/g, ' ').trim();
+        if (written()) throw new Error('X already has a text in its reply form. Nothing was sent.');
+        const pictures = () => document.querySelectorAll('[role=dialog] [data-testid=attachments] img').length;
+        if (quoteOf) {
+          const names = () => document.querySelector('[role=dialog] [data-testid=attachments] [data-testid=User-Name]')?.textContent.toLowerCase().includes(`@${quoteOf.toLowerCase()}`);
+          if (!await until(names, 8000)) throw new Error('X did not show the quoted post in its form. Nothing was sent.');
+          await sleep(200);
+        }
+        const paste = fill => { const data = new DataTransfer(); fill(data); box.focus({ preventScroll: true }); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return data; };
+        if (text) paste(data => data.setData('text/plain', text));
+        const same = await until(() => written() === text.replace(/\u00a0/g, ' '), 3000);
+        if (!same) throw new Error('X did not take the text correctly. Nothing was sent.');
+        if (images.length) {
+          const before = pictures(), files = new DataTransfer(); images.forEach((f, i) => files.items.add(new File([f], f.name || `picture-${i + 1}.${f.type.split('/')[1]}`, { type: f.type })));
+          const picker = find('fileInput');
+          if (!picker) throw new Error('X did not take the pictures. Nothing was sent.');
+          picker.files = files.files; picker.dispatchEvent(new Event('change', { bubbles: true }));
+          if (!await until(() => pictures() >= before + images.length, 20000)) throw new Error('X did not take the pictures. Nothing was sent.');
+        }
+        const ready = () => { const b = find('tweetButton'); return b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && b; };
+        const button = await until(ready, images.length ? 60000 : 3000);
+        if (!button) throw new Error('X does not accept this text. It can be too long. Nothing was sent.');
+        // X's form can be a normal post for a moment, so this looks once more directly before the press.
+        if (!quoteOf && !answers()) throw new Error('X\'s form lost the post that you answer. Nothing was sent.');
+        if (window.__tweetGraphNoSend) throw new Error('Test: the reply was ready to send. Nothing was sent.');
+        button.click();
+        const asks = () => !requests && document.querySelector('[data-testid=confirmationSheetDialog]');
+        await until(() => answer || wrong || asks(), images.length ? 90000 : 25000);
+        over = true;
+        if (asks()) throw new Error('X asks a question before it posts, for example for a description of the picture. Nothing was sent. Post this one on X.');
+        if (!answer && !requests) throw new Error('X did not start to post. Nothing was sent.');
+        if (wrong) throw new Error(`Nothing was posted. X prepared a different post, so the graph stopped it: ${wrong}.`);
+        if (!answer) throw new Error('X did not answer. Check the thread on X before you send this again.');
+        const made = answer.data?.create_tweet || answer.data?.notetweet_create;
+        const post = readPost(made?.tweet_results?.result);
+        if (post) { await until(() => location.href === home, 3000); return post; }
+        if (answer.errors?.length) throw new Error(`X refused the reply: ${answer.errors[0].message}`);
+        throw new Error('X sent an answer that the graph cannot read. Check the thread on X before you send this again.');
+      } finally {
+        over = true;
+        if (find('tweetTextarea_0')) await dismiss();
+        unwatch();
+      }
+    });
+  }
+
+  // X's thread request leaves out some replies that X's search shows. Only X's own search page can ask for them.
+  const searchMissing = () => searchX(searchPath(`conversation_id:${rootId}`), () => closed || stopped || replyWaits);
+  const searchPath = query => `/search?q=${encodeURIComponent(query)}&src=typed_query&f=live`;
+  async function searchX(path, ended) {
+    const found = [];
+    await withPage(async () => {
+      let pages = 0, last = 1;
+      const unwatch = watchRequests(() => true, (url, json) => {
+        if (!/\/SearchTimeline\b/.test(url)) return;
+        const { posts } = readInstructions(json?.data?.search_by_raw_query?.search_timeline?.timeline?.instructions);
+        found.push(...posts); last = posts.length; pages++;
+      });
+      // X's page can take the focus when it changes. This returns it, so that typing in a reply continues.
+      const keepFocus = () => { const f = shadow.activeElement; if (f) lastFocus = f; else if (!closed) lastFocus?.focus({ preventScroll: true }); };
+      let lastFocus = shadow.activeElement || pane;
+      const guard = setInterval(keepFocus, 15);
+      try {
+        openInPage(path);
+        await until(() => pages || ended(), 8000);
+        while (pages && last && pages < 8 && !ended()) {
+          const before = pages;
+          await until(() => { scrollTo(0, document.documentElement.scrollHeight); return pages > before || ended(); }, 3000);
+          if (pages === before) break;
+        }
+      } finally { clearInterval(guard); unwatch(); }
+    });
+    return found;
+  }
+
+  async function loadQuotes(n) {
+    if (!cookie('ct0')) { setStatus('Sign in to X to load quotes.'); return; }
+    if (n.quoting) return;
+    n.quoting = true; showBusy(n, true); refresh();
+    try {
+      // X's search and its Quotes page each return only some of the quotes, so this reads both.
+      for (const path of [searchPath(`quoted_tweet_id:${n.id}`), `/${n.handle}/status/${n.id}/quotes`]) {
+        const posts = (await searchX(path, () => closed || replyWaits)).filter(p => p.id !== n.id);
+        if (closed) return;
+        // The answer can also contain a reply of this thread, which stays in its place, and posts around a quote, which are no quotes.
+        addPosts(posts.filter(p => !nodes.has(p.id) && p.quotedId === n.id).map(p => ({ ...p, parent: n.id, quote: true })));
+        refresh();
+      }
+      const shown = n.children.filter(c => c.quote).length;
+      setStatus(shown ? `Loaded ${shown} quotes. X counts ${n.quotes}.` : 'X did not return quotes of this post.');
+      savePosts();
+    } finally { n.quoting = false; showBusy(n, false); refresh(); }
+  }
+
+  // ---------- Layout ----------
+  const W = 280, GAP_X = 28, GAP_Y = 46, FAN_GAP = 46, BIN = 40;
+  const FAN_UP = true; // The first post's single replies fan out above it, so their lines do not cross the conversations.
+
+  // The selected post and its ancestors.
+  // `lineEnd` stays when a click on the background removes the outline, so that no card moves then.
+  let line = new Set(), newDraft = null, lineEnd = null;
+  function findLine() { const s = new Set(); for (let n = nodes.get(lineEnd); n && !s.has(n); n = n.id === rootId ? null : nodes.get(n.parent)) s.add(n); return s; }
+  let glide = 0;
+  // Moves the cards from their old places to the new ones. The anchor card stays in its place on the screen.
+  function glideFrom(old, anchor) {
+    const to = shown.map(n => [n, n.x, n.y, old.get(n) || [n.x, n.y]]), t0 = performance.now(), ms = 240;
+    const put = k => {
+      const ax = anchor.x, ay = anchor.y;
+      for (const [n, x, y, [ox, oy]] of to) { n.x = ox + (x - ox) * k; n.y = oy + (y - oy) * k; }
+      camera.x -= (anchor.x - ax) * camera.s; camera.y -= (anchor.y - ay) * camera.s;
+      const v = viewBox(0); recheck = true;
+      for (const n of shown) if (k === 1 || n === anchor || !isOut(n, v)) setPlace(n); // The others get their place when they come into the view.
+      paintCamera(); // In the same frame as the cards, so that the anchor card does not move on the screen.
+      drawEdges(); applyCamera();
+    };
+    const frame = () => { const k = Math.min(1, (performance.now() - t0) / ms); put(1 - (1 - k) ** 3); if (k < 1) glide = requestAnimationFrame(frame); else endGlide = null; };
+    endGlide = () => { cancelAnimationFrame(glide); put(1); endGlide = null; };
+    put(0); glide = requestAnimationFrame(frame);
+  }
+  let endGlide = null;
+  const places = () => { endGlide?.(); return new Map(shown.map(x => [x, [x.x, x.y]])); };
+  const slide = (old, anchor) => { if (shown.length < 1500 && !calm && anchor?.el) glideFrom(old, anchor); };
+
+  // While the thread loads, a slow update of a large graph waits, so that updates take at most about a tenth of the time.
+  let nextRefresh = 0, soon = 0;
+  function refreshSoon() {
+    const wait = nextRefresh - performance.now();
+    if (wait > 0) { attachDrafts(); link(); soon ||= setTimeout(() => { soon = 0; if (!closed) refreshSoon(); }, wait); return; }
+    const t = performance.now(); refresh(); view.offsetHeight; // Reads the size, so that the time includes the browser's layout.
+    nextRefresh = performance.now() + Math.min(1000, (performance.now() - t) * 9);
+  }
+  // Writes only to a card that has moved.
+  const setPlace = n => { const t = `translate(${n.x}px, ${n.y}px)`; if (n.placed !== t) n.el.style.transform = n.placed = t; };
+  const measure = n => { n.el.style.contentVisibility = ''; n.out = undefined; recheck = true; return n.el.offsetHeight; }; // A card outside the view has no layout of its own.
+  function refresh(keep) {
+    clearTimeout(soon); soon = 0;
+    endGlide?.();
+    line = findLine();
+    if (!rootId || closed) return;
+    attachDrafts();
+    link();
+    const root = nodes.get(rootId);
+    const anchor = keep?.el ? keep : anchorNode(), ax = anchor?.x, ay = anchor?.y;
+    const fresh = [];
+    const visit = [root];
+    const live = new Set();
+    while (visit.length) {
+      const n = visit.pop();
+      if (live.has(n)) continue;
+      live.add(n);
+      if (!n.el) {
+        n.el = makeCard(n);
+        n.el.addEventListener('click', e => { if (!moved && !e.target.closest('a,button,video,.box') && selection()?.isCollapsed !== false) { clearPicked(); select(n.id, false); clicked = n.id; const x = !jot && noteAt(n, e); if (x) openJot(n, x); } });
+        // Shift and a click selects the post, also when the click is on a button or a photo.
+        n.el.addEventListener('click', e => { if (!e.shiftKey || moved || !isPost(n) || e.target.closest('a,video[controls],.menu')) return; e.preventDefault(); e.stopImmediatePropagation(); pick(n); }, true);
+        world.append(n.el); fresh.push(n);
+      }
+      n.showCounts?.();
+      visit.push(...n.children);
+    }
+    for (const n of live) if (n.buttons) n.buttons();
+    // First reads all heights and then changes the cards. Together, each card would make the browser compute the layout again.
+    for (const n of fresh) if (n.box) n.box.input.style.height = `${n.box.input.scrollHeight + 2}px`;
+    for (const n of fresh) n.h = n.el.offsetHeight;
+    if (fresh.length < 300) for (const n of fresh) n.el.classList.add('new');
+    // The deepest conversation is on the left, and single replies are on the right. Equal depths keep X's order.
+    const depth = new Map();
+    for (const n of [...live].reverse()) depth.set(n, 1 + Math.max(0, ...n.children.map(c => c.draft ? 0 : depth.get(c) || 0))); // A draft does not change the order.
+    for (const n of live) n.children.sort((a, b) => !!a.quote - !!b.quote || depth.get(b) - depth.get(a));
+    place(root);
+    shown = [...live];
+    if (!camera.set) { camera.s = 1; camera.x = view.clientWidth / 2 - root.x - W / 2; camera.y = 30; camera.set = true; }
+    else if (anchor && live.has(anchor)) { camera.x -= (anchor.x - ax) * camera.s; camera.y -= (anchor.y - ay) * camera.s; }
+    for (const n of live) setPlace(n);
+    recheck = true;
+    paintCamera();
+    drawEdges(); paintMarks(); paintKinds(); paintNotes(); paintQuotes(); if (search.value) runSearch(null); applyCamera();
+  }
+
+  // Spreads many single replies in arcs below their post. One row of 50 replies would be 15,000px wide.
+  // Each row has one card more than the row above, so the line to a card comes through a gap in that row.
+  function units(n) {
+    const single = c => !c.draft && !c.mine && c.children.every(d => d.draft); // Drafts and the user's own replies stay next to their post.
+    const own = n.children.filter(c => !single(c)).map(node => ({ node }));
+    // A few single replies stand in a row, and a click or a draft does not change their order.
+    // With more, the selected one and those with a draft leave the arcs, because their lines need the space below the post.
+    const group = all => {
+      if (all.length <= 5) return all.map(node => ({ node }));
+      const out = c => line.has(c) || c.children.length;
+      own.push(...all.filter(out).map(node => ({ node })));
+      return spread(all.filter(c => !out(c)));
+    };
+    const singles = n.children.filter(single), quotes = group(singles.filter(c => c.quote)), units = group(singles.filter(c => !c.quote));
+    own.push(...quotes); // Quotes are a group of their own.
+    if (FAN_UP && n.id === rootId && units[0]?.fan) { n.above = units[0]; return own; }
+    return [...own, ...units];
+  }
+  function spread(leaves) {
+    if (leaves.length < 3) return leaves.map(node => ({ node }));
+    const rows = Math.ceil(Math.sqrt(leaves.length / 3.2)), first = Math.max(2, Math.ceil(leaves.length / rows - (rows - 1) / 2));
+    const fan = [];
+    for (let i = 0, k = first; i < leaves.length; i += k++) fan.push(leaves.slice(i, i + k));
+    return [{ fan }];
+  }
+  function placeFan(u, top) {
+    const pitch = W + FAN_GAP, half = Math.max(...u.fan.map(row => row.length)) * pitch / 2;
+    const arc = Math.min(260, half * 0.16), slack = 2 * arc * pitch / half;
+    u.cards = [];
+    for (const row of u.fan) {
+      row.forEach((c, i) => {
+        c.dx = (i - (row.length - 1) / 2) * pitch;
+        c.y = top + arc * (1 - (c.dx / half) ** 2); c.units = []; u.cards.push(c);
+      });
+      top += Math.max(...row.map(c => c.h)) + GAP_Y / 2 + slack;
+    }
+  }
+
+  // Places each subtree as near to its left neighbour as the outlines allow. Outlines are stored per 40px of height.
+  function place(root) {
+    const order = [[root, 0]];
+    for (let i = 0; i < order.length; i++) {
+      const [n, y] = order[i];
+      n.y = y; n.above = null; n.units = units(n);
+      for (const u of n.units) {
+        const top = y + n.h + GAP_Y;
+        if (u.node) order.push([u.node, top]);
+else placeFan(u, top);
+      }
+    }
+    const fanOutline = u => {
+      const L = new Map(), R = new Map();
+      for (const c of u.cards) for (let b = Math.floor(c.y / BIN); b <= Math.floor((c.y + c.h) / BIN); b++) {
+        L.set(b, Math.min(L.get(b) ?? Infinity, c.dx)); R.set(b, Math.max(R.get(b) ?? -Infinity, c.dx + W));
+      }
+      return { L, R, off: 0 };
+    };
+    // The reverse order handles children before their parents. `off` moves a whole outline without a rewrite.
+    for (let i = order.length - 1; i >= 0; i--) {
+      const n = order[i][0];
+      let acc = null;
+      for (const u of n.units) {
+        const o = u.node ? u.node.outline : fanOutline(u);
+        u.dx = 0;
+        if (!acc) { acc = o; shiftAll(acc, acc.off); acc.off = 0; continue; }
+        let dx = -Infinity;
+        const small = o.L.size < acc.R.size ? o.L : acc.R;
+        for (const b of small.keys()) if (o.L.has(b) && acc.R.has(b)) dx = Math.max(dx, acc.R.get(b) + GAP_X - o.L.get(b) - o.off);
+        u.dx = dx;
+        for (const [b, r] of o.R) { acc.R.set(b, r + o.off + dx); if (!acc.L.has(b)) acc.L.set(b, o.L.get(b) + o.off + dx); }
+      }
+      if (acc) {
+        // The selected post and all posts above it stand in one column. A new draft takes that place below its post.
+        const inLine = n.units.find(u => u.node && u.node.id === newDraft) || n.units.find(u => u.node && line.has(u.node)) || n.units.findLast(u => u.node?.draft);
+        const mid = inLine ? inLine.dx : (n.units[0].dx + n.units[n.units.length - 1].dx) / 2;
+        for (const u of n.units) u.dx -= mid;
+        acc.off -= mid;
+      } else acc = { L: new Map(), R: new Map(), off: 0 };
+      for (let b = Math.floor(n.y / BIN); b <= Math.floor((n.y + n.h + GAP_Y - 1) / BIN); b++) {
+        const l = acc.L.get(b), r = acc.R.get(b);
+        acc.L.set(b, Math.min(l ?? Infinity, -acc.off)); acc.R.set(b, Math.max(r ?? -Infinity, W - acc.off));
+      }
+      n.outline = acc;
+    }
+    root.x = 0;
+    for (const [n] of order) {
+      for (const u of n.units) {
+        if (u.node) u.node.x = n.x + u.dx;
+        else { u.x = n.x + u.dx; for (const c of u.cards) c.x = u.x + c.dx; }
+      }
+      n.outline = null;
+    }
+    if (root.above) {
+      placeFan(root.above, GAP_Y * 1.5);
+      for (const c of root.above.cards) { c.x = c.dx; c.y = -c.y - c.h; }
+    }
+  }
+  function shiftAll(o, d) { if (d) for (const m of [o.L, o.R]) for (const [k, v] of m) m.set(k, v + d); }
+
+  const curve = (x1, y1, x2, y2) => { const m = (y1 + y2) / 2; return `M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}`; };
+  const edge = (n, c) => c.y < n.y ? curve(n.x + W / 2, n.y, c.x + W / 2, c.y + c.h) : curve(n.x + W / 2, n.y + n.h, c.x + W / 2, c.y);
+  function drawEdges() {
+    let d = '', q = '';
+    for (const n of shown) for (const c of n.children) if (!c.el) continue; else if (c.quote) q += edge(n, c); else d += edge(n, c);
+    allEdges.setAttribute('d', d); quoteEdges.setAttribute('d', q);
+    drawPath();
+  }
+  function drawPath() {
+    let d = '', n = nodes.get(selected);
+    while (n && n.id !== rootId) {
+      const p = nodes.get(n.parent);
+      if (!p) break;
+      d += edge(p, n); n = p;
+    }
+    pathEdges.setAttribute('d', d);
+  }
+
+  // ---------- Camera and input ----------
+  const camera = { x: 0, y: 0, s: 1, set: false };
+  let shown = [], selected = null, moved = false, frame = 0;
+
+  // The graph has one fixed layer of its own (.view). A switch of layers during a move made the page below flash for one frame.
+  let drawnAt = '';
+  const paintCamera = () => {
+    const now = `${camera.x} ${camera.y} ${camera.s}`; if (now === drawnAt) return;
+    drawnAt = now;
+    view.classList.toggle('tiny', camera.s < 0.22); view.classList.toggle('far', camera.s < 0.5); world.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.s})`; };
+  const MARGIN = 500, checked = { x: 1e9, y: 0, s: 1 }; let recheck = true;
+  const viewBox = m => ({ l: (-m - camera.x) / camera.s, t: (-m - camera.y) / camera.s, r: (view.clientWidth + m - camera.x) / camera.s, b: (view.clientHeight + m - camera.y) / camera.s });
+  const isOut = (n, v) => n.x > v.r || n.x + W < v.l || n.y > v.b || n.y + n.h < v.t;
+  function applyCamera() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      paintCamera(); placeJot();
+      // Hides the cards far outside the view, so that a thread with thousands of posts stays fast. The margin lets the picture move
+      // for some frames without a change to any card, so that only the GPU has work.
+      const far = Math.max(Math.abs(camera.x - checked.x), Math.abs(camera.y - checked.y)) > MARGIN * 0.6 || Math.abs(Math.log(camera.s / checked.s)) > 0.3;
+      if (!far && !recheck) return;
+      recheck = false; Object.assign(checked, camera); const v = viewBox(MARGIN);
+      for (const n of shown) {
+        const out = !n.box && isOut(n, v);
+        if (out !== n.out) { n.out = out; if (!out) setPlace(n); n.el.style.visibility = out ? 'hidden' : ''; n.el.style.contentVisibility = out ? 'hidden' : ''; if (n.media.some(m => m.gif)) for (const g of n.el.querySelectorAll('.gif')) g.sync(!out); }
+      }
+    });
+  }
+  function anchorNode() {
+    if (!camera.set) return null;
+    const typing = shown.find(n => n.box && shadow.activeElement === n.box.input);
+    if (typing) return typing; // The card with the open text box stays in its place.
+    const cx = (view.clientWidth / 2 - camera.x) / camera.s, cy = (view.clientHeight / 2 - camera.y) / camera.s;
+    let best = null, dist = Infinity;
+    for (const n of shown) { const d = Math.hypot(n.x + W / 2 - cx, n.y + n.h / 2 - cy); if (d < dist) { dist = d; best = n; } }
+    return best;
+  }
+  function zoom(f, px = view.clientWidth / 2, py = view.clientHeight / 2) {
+    const s = Math.min(2.5, Math.max(0.03, camera.s * f)), k = s / camera.s;
+    camera.x = px - (px - camera.x) * k; camera.y = py - (py - camera.y) * k; camera.s = s; applyCamera();
+  }
+  function fit() {
+    if (!shown.length) return;
+    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+    for (const n of shown) { l = Math.min(l, n.x); r = Math.max(r, n.x + W); t = Math.min(t, n.y); b = Math.max(b, n.y + n.h); }
+    camera.s = Math.max(0.03, Math.min(1, (view.clientWidth - 60) / (r - l), (view.clientHeight - 60) / (b - t)));
+    camera.x = (view.clientWidth - (l + r) * camera.s) / 2; camera.y = 30 - t * camera.s; applyCamera();
+  }
+  // Moves the view only as far as needed to show the whole card.
+  function reveal(n) {
+    const edge = 16, s = camera.s, l = camera.x + n.x * s, t = camera.y + n.y * s, r = l + W * s, b = t + n.h * s;
+    const dx = l < edge ? edge - l : Math.min(0, view.clientWidth - edge - r), dy = b > view.clientHeight - edge ? Math.max(view.clientHeight - edge - b, edge - t) : Math.max(0, edge - t);
+    if (!dx && !dy) return;
+    const t0 = performance.now(); let done = 0;
+    const move = () => { const k = calm ? 1 : Math.min(1, (performance.now() - t0) / 200), e = 1 - (1 - k) ** 3; camera.x += dx * (e - done); camera.y += dy * (e - done); done = e; applyCamera(); if (k < 1 && !closed) requestAnimationFrame(move); };
+    move();
+  }
+  function center(n) {
+    camera.s = Math.max(camera.s, 0.8);
+    camera.x = view.clientWidth / 2 - (n.x + W / 2) * camera.s;
+    camera.y = view.clientHeight / 2 - (n.y + Math.min(n.h, 300) / 2) * camera.s; applyCamera();
+  }
+  function select(id, move = true) {
+    nodes.get(selected)?.el?.classList.remove('on');
+    selected = lineEnd = id;
+    const n = nodes.get(id);
+    n?.el?.classList.add('on');
+    const next = findLine();
+    if (n?.el && shown.includes(n) && (next.size !== line.size || [...next].some(x => !line.has(x)))) {
+      const old = places();
+      if (!n.draft) newDraft = null;
+      refresh(n);
+      if (!move) slide(old, n);
+    }
+    drawPath(); paintQuotes();
+    if (n && move) center(n);
+  }
+
+  let hits = [], hitAt = -1;
+  function runSearch(e) {
+    const q = search.value.trim().toLowerCase();
+    const current = hits[hitAt];
+    hits = q ? shown.filter(n => isPost(n) && `${n.name} @${n.handle} ${n.text}`.toLowerCase().includes(q)).sort((a, b) => a.y - b.y || a.x - b.x) : [];
+    for (const n of shown) n.el.classList.toggle('hit', hits.includes(n));
+    hitAt = e ? -1 : hits.indexOf(current);
+    hitEl.hidden = !q; hitEl.textContent = `${hits.length} found`;
+    world.classList.toggle('seek', hits.length > 0);
+    clearTimeout(seek); if (e) seek = setTimeout(showHits, 220);
+  }
+  // Moves the view so that all results show. When the search is empty again, the view goes back.
+  let seek = 0, beforeSeek = null;
+  function showHits() {
+    if (closed) return;
+    if (!search.value.trim()) { if (beforeSeek) flyTo(beforeSeek); beforeSeek = null; return; }
+    if (!hits.length) return;
+    const l = Math.min(...hits.map(n => n.x)), r = Math.max(...hits.map(n => n.x + W)), t = Math.min(...hits.map(n => n.y)), b = Math.max(...hits.map(n => n.y + n.h)), v = viewBox(0);
+    if (camera.s >= 0.4 && l >= v.l && r <= v.r && t >= v.t && b <= v.b) return;
+    beforeSeek ||= { ...camera };
+    const s = Math.max(0.03, Math.min(1, (view.clientWidth - 80) / (r - l), (view.clientHeight - 80) / (b - t))); flyTo({ s, x: (view.clientWidth - (l + r) * s) / 2, y: (view.clientHeight - (t + b) * s) / 2 });
+  }
+  // Moves the camera in a short, smooth way. A scroll or a press stops it.
+  let flight = 0;
+  function flyTo(to) {
+    cancelAnimationFrame(flight); endGlide?.(); const a = { ...camera }, w = view.clientWidth / 2, h = view.clientHeight / 2, mid = c => [(w - c.x) / c.s, (h - c.y) / c.s], [ax, ay] = mid(a), [bx, by] = mid(to), t0 = performance.now();
+    const move = () => { const k = calm ? 1 : Math.min(1, (performance.now() - t0) / 320), e = k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2; camera.s = a.s * (to.s / a.s) ** e; camera.x = w - (ax + (bx - ax) * e) * camera.s; camera.y = h - (ay + (by - ay) * e) * camera.s; applyCamera(); if (k < 1 && !closed) flight = requestAnimationFrame(move); };
+    move();
+  }
+  function nextHit(d) {
+    if (!hits.length) return;
+    hitAt = (hitAt + d + hits.length) % hits.length;
+    hitEl.textContent = `${hitAt + 1} of ${hits.length}`;
+    const n = hits[hitAt], s = Math.max(camera.s, 0.8); beforeSeek = null; select(n.id, false); flyTo({ s, x: view.clientWidth / 2 - (n.x + W / 2) * s, y: view.clientHeight / 2 - (n.y + Math.min(n.h, 300) / 2) * s });
+  }
+
+  // Shift and a drag draws a box, and each post that it touches joins the selection.
+  // The first corner is a place in the graph, so that a scroll during the drag makes the box larger.
+  let marquee = null;
+  const worldAt = e => { const v = view.getBoundingClientRect(); return [(e.clientX - v.left - camera.x) / camera.s, (e.clientY - v.top - camera.y) / camera.s]; };
+  function drawMarquee() {
+    const m = marquee, [x, y] = worldAt(m.at), l = Math.min(x, m.x), r = Math.max(x, m.x), t = Math.min(y, m.y), b = Math.max(y, m.y);
+    if (!m.box) { m.box = el('div', { className: 'marquee' }); view.append(m.box); view.classList.add('boxing'); if (!m.before.size) { const c = firstPick(); if (c) m.before.add(c); } }
+    Object.assign(m.box.style, { left: `${camera.x + l * camera.s}px`, top: `${camera.y + t * camera.s}px`, width: `${(r - l) * camera.s}px`, height: `${(b - t) * camera.s}px` });
+    picked.clear();
+    for (const id of m.before) picked.add(id);
+    for (const n of shown) if (isPost(n) && n.x < r && n.x + W > l && n.y < b && n.y + n.h > t) picked.add(n.id);
+    paintMarks();
+  }
+  function endMarquee(cancel) {
+    const m = marquee; marquee = null;
+    view.classList.remove('boxing'); m.box?.remove();
+    if (!m.box) return;
+    if (cancel) { picked.clear(); for (const id of m.before) picked.add(id); }
+    clicked = null; paintMarks();
+  }
+  // Without this, Shift and a press would mark the text between two posts.
+  view.addEventListener('mousedown', e => { if (e.shiftKey && !e.target.closest('.box,video[controls],.msg')) e.preventDefault(); });
+  const pointers = new Map(); let start = null, pinch = 0, movedReset = 0;
+  view.addEventListener('pointerdown', e => {
+    if (e.button || (!space && e.target.closest('video[controls],.msg,.box,.menu'))) return; // A drag can start on a button or a photo.
+    // A drag over the text of a post selects the text. From far away, and with a finger, it moves the graph.
+    const words = !space && !e.shiftKey && e.pointerType !== 'touch' && camera.s >= 0.5 && !e.target.closest('a') && e.target.closest('.card > .text');
+    if (words) { const n = shown.find(x => x.el === words.parentNode); clearTimeout(movedReset); moved = false; window.addEventListener('pointerup', () => setTimeout(() => { if (!closed && n) readSelection(n); }), { once: true }); return; }
+    pointers.set(e.pointerId, e); start = { x: e.clientX, y: e.clientY }; pinch = 0;
+    clearTimeout(movedReset);
+    if (e.shiftKey && !space) {
+      const [x, y] = worldAt(e); e.preventDefault(); moved = false;
+      marquee = { x, y, at: e, before: new Set(picked), box: null };
+      pane.focus({ preventScroll: true });
+      return;
+    }
+    moved = space; // With Space held, a press never clicks a card or a button.
+    pane.focus({ preventScroll: true });
+    if (space || !e.target.closest('a')) e.preventDefault();
+  });
+  back.addEventListener('pointerdown', e => { if (jot && !e.composedPath().includes(jot.box)) closeJot(); }, true);
+  back.addEventListener('pointerdown', e => { if (menu && !e.composedPath().includes(menu) && !e.target.closest('.repost') && !e.composedPath().includes(copyBtn) && !e.composedPath().includes(peopleBtn)) closeMenu(); }, true);
+  // With a selection, a right click anywhere in the graph opens its menu. Without one, the browser's own menu opens.
+  view.addEventListener('contextmenu', e => { if (!pickedPosts().length || e.target.closest('.box')) return; e.preventDefault(); openPickedMenu(e); });
+  view.addEventListener('dragstart', e => e.preventDefault());
+  const onMove = e => {
+    const last = pointers.get(e.pointerId); if (!last) return;
+    pointers.set(e.pointerId, e);
+    if (marquee) {
+      marquee.at = e;
+      if (marquee.box || Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 4) { moved = true; drawMarquee(); }
+      return;
+    }
+    if (!view.classList.contains('drag') && pointers.size < 2 && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) { pointers.set(e.pointerId, last); return; }
+    moved = true; view.classList.add('drag');
+    camera.x += (e.clientX - last.clientX) / pointers.size; camera.y += (e.clientY - last.clientY) / pointers.size;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), box = view.getBoundingClientRect();
+      if (pinch) zoom(d / pinch, (a.clientX + b.clientX) / 2 - box.left, (a.clientY + b.clientY) / 2 - box.top);
+      pinch = d;
+    }
+    applyCamera();
+  };
+  const onUp = e => { pointers.delete(e.pointerId); pinch = 0; if (pointers.size) return;
+    if (marquee) endMarquee(e.type === 'pointercancel');
+    view.classList.remove('drag');
+    movedReset = setTimeout(() => { moved = false; }); // After the click of this drag, also when the drag ends outside the graph.
+  };
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp);
+  // A click on the background, not a drag, ends the selection.
+  view.addEventListener('click', e => {
+    if (e.shiftKey || ![view, world].includes(e.composedPath()[0])) return; // A pressed button can already be outside its card here.
+    nodes.get(selected)?.el?.classList.remove('on');
+    selected = clicked = null; clearPicked(); drawPath(); paintQuotes();
+  });
+  // A drag that ends on a link must not open the link.
+  view.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+  for (const type of ['pointerdown', 'wheel']) view.addEventListener(type, () => cancelAnimationFrame(flight), { capture: true, passive: true });
+  back.addEventListener('wheel', e => {
+    e.preventDefault();
+    if (!e.composedPath().includes(view)) return;
+    if (menu?.parentNode === pane) closeMenu();
+    const unit = e.deltaMode === 1 ? 16 : 1, box = view.getBoundingClientRect();
+    // A pinch on a trackpad arrives as Ctrl and scroll, with small steps.
+    const rate = e.ctrlKey ? 0.01 : 0.0025, dy = Math.max(-120, Math.min(120, e.deltaY * unit));
+    if (e.ctrlKey || e.metaKey || space) zoom(Math.exp(-dy * rate), e.clientX - box.left, e.clientY - box.top);
+    else { camera.x -= e.deltaX * unit; camera.y -= e.deltaY * unit; applyCamera(); }
+    if (marquee?.box) drawMarquee();
+  }, { passive: false });
+  // Cmd or Ctrl with =, - and 0 zooms the graph, not the page. Some mice send these keys when the wheel turns.
+  // The listener is on the window, so that it also works when the focus is not in the graph.
+  let pointer = null;
+  back.addEventListener('pointermove', e => { pointer = e; peekAt(e); });
+  back.addEventListener('pointerleave', () => { if (jot?.peek) closeJot(); });
+  const onZoomKey = e => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || !['=', '+', '-', '_', '0'].includes(e.key)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (preview) return;
+    if (e.key === '0') { fit(); return; }
+    const box = view.getBoundingClientRect(), x = pointer && pointer.clientX - box.left, y = pointer && pointer.clientY - box.top;
+    const inside = pointer && x >= 0 && y >= 0 && x <= box.width && y <= box.height;
+    zoom(e.key === '=' || e.key === '+' ? 1.15 : 1 / 1.15, ...(inside ? [x, y] : []));
+  };
+  window.addEventListener('keydown', onZoomKey, true);
+  let space = false;
+  const holdSpace = on => { space = on; view.classList.toggle('space', on); };
+  const onBlur = () => holdSpace(false);
+  window.addEventListener('blur', onBlur);
+  back.addEventListener('keyup', e => { if (e.key === ' ') holdSpace(false); });
+  // After a mouse click on the bar, the keys go to the graph again. Otherwise Space would press the same button.
+  back.addEventListener('click', e => { if (e.detail && e.target.closest('.bar button')) pane.focus({ preventScroll: true }); });
+  back.addEventListener('keydown', e => {
+    const typing = e.composedPath()[0].matches('input,textarea');
+    if (e.key === ' ' && !typing && !e.composedPath()[0].closest('button,video')) { e.preventDefault(); holdSpace(true); return; }
+    if (preview) { previewKey(e); return; }
+    if (e.key === 'Escape' && marquee) { endMarquee(true); moved = true; pointers.clear(); view.classList.remove('drag'); return; }
+    if (e.key === 'Escape' && jot) { closeJot(); pane.focus({ preventScroll: true }); }
+    else if (e.key === 'Escape' && menu) { closeMenu(); pane.focus({ preventScroll: true }); }
+    else if (e.key === 'Escape') { if (typing && e.composedPath()[0] === search && search.value) { search.value = ''; runSearch(null); } else if (picked.size) clearPicked(); else if (byHandle) showAuthor(null); else if (only || people) { only = people = null; paintKinds(); } else close(); }
+    else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const pan = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
+      if (pan) { camera.x += pan[0]; camera.y += pan[1]; applyCamera(); e.preventDefault(); }
+      else if (e.key === '/') { search.focus(); e.preventDefault(); }
+      else if (e.key === '+' || e.key === '=') zoom(1.3);
+      else if (e.key === '-') zoom(1 / 1.3);
+      else if (e.key === '0') fit();
+    }
+  });
+  // X has one-key shortcuts, for example N for a new post. They must not start while the graph is open.
+  for (const type of ['keydown', 'keypress', 'keyup']) host.addEventListener(type, e => e.stopPropagation());
+
+  const pageOverflow = document.documentElement.style.overflow;
+  function close() {
+    if (sending) { setStatus('Sending the reply. The graph can close after that.'); return; }
+    closeJot(); window.CSS?.highlights?.delete('tweet-graph-quote'); window.CSS?.highlights?.delete('tweet-graph-note'); window.CSS?.highlights?.delete('tweet-graph-note-open');
+    closed = true; clearInterval(newsTimer);
+    // Saves what is loaded so far. The browser finishes the save before it closes the database.
+    (rootId && connected ? savePosts() : Promise.resolve()).then(() => database?.then(d => d.close(), () => {}));
+    window.removeEventListener('blur', onBlur); window.removeEventListener('keydown', onZoomKey, true); setTimeout(() => window.navigation?.removeEventListener('navigate', onNavigate), 5000); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
+    document.documentElement.style.overflow = pageOverflow;
+    host.remove(); delete window.__tweetGraph;
+  }
+
+  window.__tweetGraph = { close, select, more: run, state: () => ({ status, running, finished, paused, posts: rootId ? count() : 0, rootId, cards: shown.map(n => ({ id: n.id, parent: n.parent, x: n.x, y: n.y, h: n.h, missing: !!n.missing })) }) };
+  document.documentElement.style.overflow = 'hidden';
+  document.body.append(host);
+  pane.focus({ preventScroll: true });
+
+  const open = location.pathname.match(/\/status(?:es)?\/(\d+)/);
+  template = savedTemplate();
+  if (!open) showMessage('Open a post on X first, then click the bookmarklet.');
+  else { startId = open[1]; run(); }
+})();

@@ -1,0 +1,1 @@
+{"name":"tweet-graph-view","private":true,"type":"module","description":"Tools for build.mjs","devDependencies":{"@gfx/zopfli":"^1.0.15","esbuild":"^0.24.2","terser":"^5.51.4"}}

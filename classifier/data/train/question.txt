@@ -1,0 +1,146 @@
+what font is that
+does this work on android?
+how long did it take you to build this?
+which model are you using here
+Is this open source?
+wait how did you get the graph to lay out like that
+what's the license on this?
+can you share the prompt?
+does it run offline or does it call an API
+any idea when the EU gets this?
+how much does it cost per month
+sorry if this is obvious but where do i find the setting
+What about people who rent?
+who's the artist?
+source?
+is there a waitlist or can anyone join
+does anyone know if this works with firefox
+what happens if you have thousands of replies?
+How do you deal with rate limits?
+is that a real photo or a render
+where was this taken?
+what camera did you use?
+how do you keep the sourdough from sticking to the basket
+do you have to refrigerate it overnight?
+what's the recipe??
+is this the same bug as the one from last week or a new one
+why does it need access to my contacts?
+curious how this compares to postgres for small datasets
+Can I use it with a free account?
+when is the next release
+what does "agentic" even mean in this context
+how old is your kid if you don't mind me asking
+is he out for the whole season or just a few weeks
+who is starting in goal tonight
+does the study control for income?
+what was the sample size
+anyone have the full table with the numbers?
+how does that work for part-time workers though
+Did you try it with a larger context window?
+what were you using before this?
+what's your stack?
+how many hours a week do you spend on this
+so is the subscription gone or just renamed
+is there a dark mode
+can it export to pdf
+which keyboard is that and are the switches loud
+Would this hold up in court?
+what year is this from
+is it me or is the audio out of sync on this one?
+did they say why?
+how do i turn this off
+does it support right to left languages?
+what's the difference between this and the old version
+do you ship to canada?
+is it safe for dogs
+How is this different from RSS?
+@someone @another what do you think of this?
+@friend is this the place we went to last summer
+genuinely curious, what made you switch?
+Honest question: why not just use a spreadsheet?
+quick question, does the free tier include the api
+question for people who moved abroad: how did you find a doctor
+what am i missing here
+anybody else getting a 502 right now or is it just me
+is the site down?
+how did you learn to draw like this
+what brush is that in procreate
+where can I buy one of these
+where can i read more about this
+what's the name of the song at 0:42
+who produced this track
+how do you even start learning this at 40
+Do you think this will affect mortgage rates?
+will there be a recording for those who can't make it
+what time zone is that
+are tickets refundable
+are you hiring for remote roles
+is this available as a paperback?
+does the battery really last 3 days
+how loud is it at full speed
+does it need a gpu
+what gpu and how much vram
+how many tokens did that use
+how would this work with a monorepo
+What's the latency like in practice?
+is the training data public
+could you explain the second chart, what is the y axis
+what do the colors mean?
+wdym by "stable"
+can someone explain this like i'm five
+can somebody translate what the sign says
+And then what happened??
+did you ever find out who it was
+how's the knee doing now
+how did the interview go
+have you tested this with screen readers?
+have you looked at how sweden does it?
+Is there any evidence that this works for adults too?
+what would you recommend for a complete beginner
+any recommendations for a good intro book on this?
+any tips for getting toddlers to eat vegetables
+which one should i get, the 13 or the 15 inch
+mac only or windows as well?
+so do i need to update manually or does it do it by itself
+since when is this a feature
+isn't that what the old api already did, or am i misreading
+hmm does this count toward the quota
+would you mind sharing the config
+is there a changelog somewhere
+what happens to my data if i cancel
+who else is going to the meetup on thursday
+what's the plan if it rains
+Cool project! Does it also work for quote tweets?
+love this. how did you make the animation?
+This is great, is there a version for teachers?
+Congrats! What's next for the team?
+nice, which library did you use for the charts
+looks delicious, how long in the oven?
+¿Funciona en Android?
+¿cuánto cuesta?
+¿dónde se puede comprar?
+alguien sabe si esto sirve para mac
+y cómo se instala
+wie lange hat das gedauert?
+gibt es das auch auf deutsch
+Funktioniert das auch ohne Internet?
+Was kostet das im Monat?
+c'est disponible en français ?
+quel modèle vous utilisez ?
+ça marche sur iphone ?
+funciona no android?
+onde posso baixar
+qual é o preço?
+werkt dit ook op android?
+hoe heb je dat gemaakt
+waar kan ik dit vinden?
+come si installa?
+quanto costa?
+これは無料ですか？
+どうやって作ったんですか
+日本語でも使えますか？
+怎么下载？
+이거 무료인가요?
+bu türkçe destekliyor mu?
+czy to działa na linuksie?
+как это установить?

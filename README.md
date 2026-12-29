@@ -1,0 +1,47 @@
+# Thread Graph
+
+A bookmarklet that shows a thread on X as a graph. You can pan, zoom, search and reply to any post in it.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/example-dark.png"><img src="docs/example.png" alt="A thread as a graph: each post is a card, and lines connect the replies"></picture>
+
+**[Install it here](https://isles.prolifica.app/7yosbmb474)**, or copy the text of [`dist/bookmarklet.txt`](dist/bookmarklet.txt) into the address of a new bookmark. For Firefox, use [`dist/bookmarklet-firefox.txt`](dist/bookmarklet-firefox.txt). Then open a post on x.com and click the bookmark.
+
+## What it does
+
+- It loads the replies of the thread, and pauses after about 150 posts until you press Continue.
+- It marks what each post does (question, claim, argument, pushback, advice, story, joke, reaction) and how it sounds (warm, amused, critical, angry and others). A small neural net in the bookmarklet does this. No text leaves your browser for it.
+- You can highlight a passage and comment on it. Reply and Quote start with your passages, and the draft and the comments stay in sync.
+- It shows the posts of one person, of the people you follow, or of mutuals, and copies a thread as plain text.
+
+Everything runs in the page. There is no server, and saved threads, drafts and comments stay in your browser. X's own page sends your replies.
+
+## Before you use it
+
+The graph asks X for posts with the same requests as X's own page. [X's rules on automation](https://help.x.com/en/rules-and-policies/x-automation) say that scripting its website can lead to permanent suspension of an account. Use it at your own risk. A change by X can also break it.
+
+The net is often wrong. On threads that it had not seen, about 8 of 10 icons and 6 of 10 colors that it showed were right, judged against labels made by a language model.
+
+## Build and test
+
+```sh
+npm install
+node build.mjs                      # writes dist/
+node test/run.mjs                   # an invented thread in headless Chrome
+node test/run.mjs --logged-in       # the same, with the pages that a signed-in user sees
+node test/bar.mjs
+N=1 node test/quotes.mjs
+node test/news.mjs
+node test/firefox.mjs               # needs Firefox
+```
+
+- `src/graph.js`: all the code of the graph
+- `classifier/kinds-net.js`, `kinds-net-small.js`: the two nets. `build.mjs` puts the first one into the version for Chrome and the small one into the version for Firefox, which allows only 65,536 characters.
+- `classifier/net/`: the scripts that train them. The real replies that they also use are not in this repository, so the scripts do not run as they are.
+
+## How the net learned
+
+A large model ([twitter-roberta-base-sentiment-latest](https://huggingface.co/cardiffnlp/twitter-roberta-base-sentiment-latest)) learned from labelled texts, and the small nets learned from its answers. The texts: invented posts (`classifier/data/`), [GoEmotions](https://github.com/google-research/google-research/tree/master/goemotions), [TweetEval](https://github.com/cardiffnlp/tweeteval), Sentiment140, and about 1,200 real replies. The nets hold weights for words and pairs of words, not the texts.
+
+## License
+
+MIT

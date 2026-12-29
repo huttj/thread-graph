@@ -1,0 +1,54 @@
+node_modules/
+.venv/
+__pycache__/
+.codinger/
+.claude/
+.DS_Store
+# Recordings, and real threads by other people
+*.mov
+*.mp4
+x-thread-*.json
+# Pictures made by the tests
+dist/*
+!dist/bookmarklet.txt
+!dist/bookmarklet-firefox.txt
+!dist/install.html
+!dist/release/
+# An earlier, separate project: a classifier hidden in a picture
+classifier/demo/
+classifier/out/
+classifier/py/
+classifier/src/
+classifier/kingfisher.*
+classifier/build.mjs
+classifier/classify.html
+classifier/picture-decoder.js
+classifier/render.sh
+classifier/real-check.cjs
+classifier/sample-check.mjs
+classifier/reply-kinds.js
+classifier/shared-words.js
+classifier/README.md
+# Older nets and their pages
+classifier/hand-dev.mjs
+classifier/hand-try.mjs
+classifier/hand-real.cjs
+classifier/hand-net-[12].*
+classifier/hand-net.html
+classifier/tuned-*.js
+classifier/vote-net.js
+classifier/net/export.*
+classifier/net/fancy.py
+classifier/net/fancy-export.*
+classifier/net/fancy-page.mjs
+classifier/net/fancy-teach.py
+classifier/net/kinds-page.mjs
+classifier/net/page.*
+classifier/net/student.py
+classifier/net/student2.py
+classifier/net/teacher.py
+classifier/net/teacher-more.py
+classifier/net/third.mjs
+classifier/net/try.py
+classifier/net/tuned-try.mjs
+classifier/net/votes-*
