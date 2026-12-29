@@ -19,7 +19,7 @@ writeFileSync(new URL('dist/install.html', import.meta.url), `<!doctype html><ht
 a.b{display:inline-block;padding:6px 12px;border-radius:4px;background:#1a73c7;color:#fff;text-decoration:none;font-weight:600;cursor:grab}</style>
 <h1>Thread graph</h1><ol><li>Show the bookmarks bar (Cmd+Shift+B in Chrome).</li><li>Drag this button to the bar: <a class="b" href="${attr}">Thread graph</a></li>
 <li>Open a post on x.com, then click the bookmark.</li></ol>
-<p>Drag or scroll to move. Pinch, or hold Space and scroll, to zoom. Press / to search and Escape to close. Click a name to mark all posts by that author. Shift+click or Shift+drag selects posts, and a right click copies the selected ones. An icon shows what a post does, and a color shows how it sounds: a small neural net guesses both. Press a kind in the legend to find its posts. Drag over the text of a post to write a note, also with pasted pictures: Reply and Quote start with the passage and your note.</p></html>`);
+<p>Drag or scroll to move. Pinch, or hold Space and scroll, to zoom. Press / to search. Escape takes away the newest filter, and Back closes the graph. Click a name to mark all posts by that author. Shift+click or Shift+drag selects posts, and a right click copies the selected ones. An icon shows what a post does, and a color shows how it sounds: a small neural net guesses both. Press a kind in the legend to find its posts. Drag over the text of a post to write a note, also with pasted pictures: Reply and Quote start with the passage and your note.</p></html>`);
 console.log(`dist/bookmarklet.txt: ${(link.length / 1024).toFixed(1)} KB`);
 
 // The artifact that Codinger shows reads its own copy of the bookmarklet.

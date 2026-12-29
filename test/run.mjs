@@ -68,7 +68,7 @@ try {
     await c.evaluate(`window.__tweetGraph.select('1003')`); await c.sleep(400);
     const press = k => inside(`s.querySelector('.legend [data-kind=${k}]').click()`), sum = () => inside(`return s.querySelectorAll('.card.match').length + '/' + s.querySelector('.legend [data-kind=warm] b').textContent`);
     await press('warm'); const [a, b] = (await sum()).split('/'); assert.ok(+a > 0 && a === b, `the legend counts the warm posts (${a} of ${b})`); assert.ok(+(await inside(`return getComputedStyle(${card('1015')}).opacity`)) < 0.5, 'the other posts are dim');
-    await press('warm'); assert.equal(await inside(`return s.querySelectorAll('.world.only').length`), 0);
+    await press('warm'); assert.equal(await inside(`return s.querySelectorAll('.world.only').length`), 0); await c.sleep(500); // The view goes back.
     const back = id => inside(`return getComputedStyle(${card(id)}).backgroundColor`), paint = () => inside(`s.querySelector('.legend .paint').click()`), plain = await back('1000');
     assert.equal(await back('1015'), plain, 'the cards have no color at the start'); await paint(); assert.notEqual(await back('1015'), plain, 'the option colors the cards'); await paint(); assert.equal(await back('1015'), plain);
     const kinds = () => inside(`[...s.querySelectorAll('.bar button')].find(b => b.getAttribute('aria-label') === 'Kinds of posts').click()`);
@@ -198,7 +198,7 @@ try {
   await addDraft();
   assert.equal(await inside(`return s.activeElement?.tagName`), 'TEXTAREA', 'the new draft has the focus');
   await type(0, 'line\n'.repeat(30)); await c.sleep(80); assert.ok(await draft(`const t = D[0].querySelector('textarea'); return t.offsetHeight > 500 && t.scrollHeight <= t.offsetHeight + 2`), 'the draft grows with its text');
-  await type(0, '> Which app is this?\nThank you so much, this is wonderful and I love it'); await c.sleep(80); assert.match(await draft(`return D[0].querySelector('.does')?.getAttribute('aria-label')`), /warm$/, 'a draft has a label, from the own words only'); await c.sleep(300); assert.ok(await draft(`const r = D[0].getBoundingClientRect(), v = s.querySelector('.view').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom`), 'a draft that gets short stays in the view'); await shot('test-draft'); await draft(`D[0].querySelector('.does').click()`); assert.match(await inside(`return s.querySelector('.menu.why').textContent`), /Only you see this label\.$/); await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' }); await type(0, ''); await c.sleep(80); assert.equal(await draft(`return D[0].querySelectorAll('.does').length`), 0); await draft(`D[0].querySelector('textarea').focus()`);
+  await type(0, '> Which app is this?\nThank you so much, this is wonderful and I love it'); await c.sleep(80); assert.match(await draft(`return D[0].querySelector('.does')?.getAttribute('aria-label')`), /warm$/, 'a draft has a label, from the own words only'); await c.sleep(300); assert.ok(await draft(`const r = D[0].getBoundingClientRect(), v = s.querySelector('.view').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom`), 'a draft that gets short stays in the view'); await shot('test-draft'); await draft(`D[0].querySelector('.does').click()`); assert.match(await inside(`return s.querySelector('.menu.why').textContent`), /The label is not posted\.$/); await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' }); await type(0, ''); await c.sleep(80); assert.equal(await draft(`return D[0].querySelectorAll('.does').length`), 0); await draft(`D[0].querySelector('textarea').focus()`);
   await c.send('Input.insertText', { text: 'typed n / + 0' });
   assert.equal(await draft(`return D[0].querySelector('textarea').value`), 'typed n / + 0', 'keys go to the draft');
   const note = () => draft(`return D[0].querySelector('.note').textContent`);
@@ -323,7 +323,14 @@ try {
     assert.equal(await on('1006', `card.querySelector('.media button').click(); return card.querySelector('video').getAttribute('src')`), 'https://video.twimg.com/small.mp4', 'a video plays in the card');
     assert.ok(await h() > h0 + 20, 'the card grows to fit the video');
     await c.evaluate(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async v => { window.copied = v; } }, configurable: true })`);
-    assert.equal(await on('1006', `card.querySelector('.share').click(); return Promise.resolve().then(() => {}).then(() => {}).then(() => card.querySelector('.told')?.textContent)`), 'Link copied', 'the message shows at the button');
+    assert.equal(await on('1006', `card.querySelector('.share').click(); return [...s.querySelectorAll('.menu.out button')].map(b => b.textContent).join('|').replace('|Share via …', '')`), 'Send via Chat|Copy link', 'the share menu');
+    assert.equal(await inside(`const card = s.querySelector('.card.on'); [...s.querySelectorAll('.menu.out button')].find(b => b.textContent === 'Copy link').click(); return Promise.resolve().then(() => {}).then(() => {}).then(() => card.querySelector('.told')?.textContent)`), 'Link copied', 'the message shows at the button');
+    // Send via Chat opens X's own window over the graph, and nothing is sent by the graph.
+    { const home = await c.evaluate('location.pathname'), n = mock.acts.length + mock.sent.length, chats = () => c.evaluate(`document.querySelector('#layers [role=dialog]')?.dataset.id || ''`), z = () => c.evaluate(`[...document.body.children, ...document.documentElement.children].find(e => e.shadowRoot).style.zIndex`);
+      assert.equal(await on('1007', `card.querySelector('.share').click(); s.querySelector('.menu.out button').click(); return s.querySelectorAll('.menu.out .wait').length + ' ' + card.querySelectorAll('.told').length`), '1 0', 'the menu shows that it waits'); for (let i = 0; i < 300 && !(await chats()); i++) await c.sleep(20); await c.sleep(150);
+      assert.equal(await chats(), '1007', 'the window is for this post'); assert.equal(await z(), '-1'); assert.equal(await inside(`return s.querySelectorAll('.menu.out').length`), 0, 'and then goes away'); assert.equal(await c.evaluate(`document.elementFromPoint(innerWidth / 2, innerHeight / 2).textContent`), 'Chats of X', 'the window is above the graph'); await shot('test-chats');
+      await c.sleep(600); assert.equal(await chats(), '1007', 'it waits for the user'); await c.evaluate('closeChats()'); for (let i = 0; i < 300 && (await z() || await c.evaluate('location.pathname') !== home); i++) await c.sleep(20);
+      assert.equal(await z(), ''); assert.equal(await c.evaluate('location.pathname'), home, 'the page goes back'); assert.equal(await c.evaluate(`getComputedStyle(document.querySelector('h1')).visibility`), 'visible'); assert.equal(mock.acts.length + mock.sent.length, n, 'the graph sent nothing'); }
     assert.match(await c.evaluate('window.copied'), /status\/1006$/);
     const all = (await state()).cards; let over = 0; for (const a of all) for (const b of all) if (a.id < b.id && a.x < b.x + 280 && b.x < a.x + 280 && a.y < b.y + b.h && b.y < a.y + a.h) over++; assert.equal(over, 0, 'larger cards cover no other card');
     // A click on a post puts all its ancestors in one column, and the post stays in its place on the screen.
@@ -353,7 +360,8 @@ try {
     await c.evaluate(`window.__tweetGraph.select('${target}')`); await c.sleep(100);
     assert.equal(await inside(`return s.querySelector('.card.on .foot .quote').textContent`), '10');
     assert.equal(await inside(`return new Set([...s.querySelectorAll('.card.on .foot .icon')].map(i => Math.round(i.getBoundingClientRect().top))).size`), 1, 'all icons of the row are on one line');
-    await inside(`s.querySelector('.card.on .foot .quote').click()`);
+    await inside(`s.querySelector('.card.on .foot .quote').click()`); assert.equal(await inside(`return [...s.querySelectorAll('.card.on .menu button')].map(b => b.textContent).join('|')`), 'Show the 10 quotes|Repost|Quote', 'the button opens a menu, and loads nothing yet'); assert.equal(await inside(`return s.querySelectorAll('.foot .quote:disabled').length`), 0);
+    await inside(`s.querySelector('.card.on .menu button').click()`);
     for (let i = 0; i < 300 && await inside(`return !!s.querySelector('.foot .quote:disabled')`); i++) await c.sleep(20);
     const q = (await state()).cards; assert.equal(q.length, n0 + 8, 'the quotes from both pages show'); assert.equal(q.filter(x => x.id.startsWith('90') && x.parent === target).length, 8);
     await c.evaluate(`window.__tweetGraph.select('9003')`); await c.sleep(100); await shot('test-quotes');
@@ -415,12 +423,13 @@ try {
   const field = v => inside(`const i = s.querySelector('input[type=search]'); i.value = '${v}'; i.dispatchEvent(new Event('input'))`), seen = () => inside(`const v = s.querySelector('.view').getBoundingClientRect(); return [...s.querySelectorAll('.card.hit')].filter(x => { const r = x.getBoundingClientRect(); return r.left < v.left - 1 || r.right > v.right + 1 || r.top < v.top - 1 || r.bottom > v.bottom + 1; }).length`);
   await c.sleep(600); assert.equal(await seen(), 0, 'all results are in the view'); await shot('test-search');
   await field(''); await c.sleep(600); const calmAt = await pos(); await field('branches'); await c.sleep(600); await field(''); await c.sleep(600); assert.equal(await pos(), calmAt, 'the view goes back after the search'); await field('branches'); await c.sleep(600);
-  await inside(`const i = s.querySelector('input'); i.value = ''; i.dispatchEvent(new Event('input')); [...s.querySelectorAll('.bar button')].find(b => b.getAttribute('aria-label') === 'Show the whole thread').click()`); await c.sleep(150);
+  await field(''); await c.sleep(600);
+  await inside(`[...s.querySelectorAll('.bar button')].find(b => b.getAttribute('aria-label') === 'Show the whole thread').click()`); await c.sleep(150);
   await shot('test-fit');
   await mouse('mousePressed', 8, 400, { button: 'left', clickCount: 1 }); await mouse('mouseReleased', 8, 400, { button: 'left', clickCount: 1 });
   assert.equal(await c.evaluate('!!window.__tweetGraph'), true, 'a click on the backdrop does not close the graph');
   await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
-  assert.equal(await c.evaluate('!window.__tweetGraph'), true, 'Escape closes the graph');
+  assert.equal(await c.evaluate('!window.__tweetGraph'), false, 'Escape does not close the graph'); await inside(`s.querySelector('.bar').firstChild.click()`); assert.equal(await c.evaluate('!window.__tweetGraph'), true, 'Back does');
   assert.equal(await c.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '=', metaKey: true, bubbles: true, cancelable: true }))`), true, 'after that, Cmd and = zooms the page again');
   // A deleted reply leaves the saved posts.
   const doomed = mock.sent.length && s.cards.find(x => x.id === posts.at(-1).id);

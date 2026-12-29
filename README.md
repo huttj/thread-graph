@@ -11,6 +11,7 @@ A bookmarklet that shows a thread on X as a graph. You can pan, zoom, search and
 - It loads the replies of the thread, and pauses after about 150 posts until you press Continue.
 - It marks what each post does (question, claim, argument, pushback, advice, story, joke, reaction) and how it sounds (warm, amused, critical, angry and others). A small neural net in the bookmarklet does this. No text leaves your browser for it.
 - You can highlight a passage and comment on it. Reply and Quote start with your passages, and the draft and the comments stay in sync.
+- Filters hide or fade posts: by a range of likes, by kind, or only the replies that became conversations. When you open a thread again, it marks the replies that are new.
 - It shows the posts of one person, of the people you follow, or of mutuals, and copies a thread as plain text.
 
 Everything runs in the page. There is no server, and saved threads, drafts and comments stay in your browser. X's own page sends your replies.
@@ -30,6 +31,10 @@ node test/run.mjs                   # an invented thread in headless Chrome
 node test/run.mjs --logged-in       # the same, with the pages that a signed-in user sees
 node test/bar.mjs
 N=1 node test/quotes.mjs
+N=1 node test/new.mjs
+node test/filters.mjs
+node test/history.mjs
+node test/quoted.mjs
 node test/news.mjs
 node test/firefox.mjs               # needs Firefox
 ```

@@ -15,16 +15,18 @@ try {
   const asked = g.posts; await c.sleep(1000); assert.equal((await c.evaluate('window.__tweetGraph.state()')).posts, asked, 'nothing loads while it waits');
   while (!g.finished) { assert.equal(await inside(`const b = [...s.querySelectorAll('.bar button')].find(b => b.textContent === 'Continue'); b?.click(); return !!b`), true, 'Continue shows'); g = await wait(); }
   assert.ok(g.posts > asked, 'Continue loads the rest');
-  await c.evaluate('window.setTimeout = window.realTimeout; 0'); await c.sleep(3300); assert.equal(await inside(`return s.querySelectorAll('.flare').length`), 0, 'every light goes away after its lap');
+  await c.evaluate('window.setTimeout = window.realTimeout; 0'); await c.sleep(4200); assert.equal(await inside(`return s.querySelectorAll('.flare').length`), 0, 'every light goes away after its lap');
   const time = () => inside(`const f = s.querySelectorAll('.flare'); return f.length + ':' + (f[0]?.getAnimations({ subtree: true })[0]?.currentTime ?? '')`);
   await c.evaluate('__busy(true)'); const from = Date.now(); let last = -1;
   for (let i = 0; i < 8; i++) { await c.sleep(250); await c.evaluate('__busy(false)'); await c.sleep(150); await c.evaluate('__busy(true)'); const [n, t] = (await time()).split(':'); assert.equal(n, '1', 'one light'); assert.ok(+t > last + 300, `the light goes on: ${last} -> ${t}`); last = +t; }
   assert.ok(Math.abs(last - (Date.now() - from)) < 400, 'and it never starts again'); await shot('test-bar');
-  await c.evaluate('__busy(false)'); await c.sleep(3300); assert.equal((await time()).split(':')[0], '0', 'the light ends after the last lap');
+  await c.evaluate('__busy(false)'); await c.sleep(4200); assert.equal((await time()).split(':')[0], '0', 'the light ends after the last lap');
   const wide = await inside(`const n = window.__nodes.get('1000'); Object.assign(n, { replies: 17912, reposts: 88845, likes: 324812, quotes: 48213 }); n.showCounts(); const k = n.el.getBoundingClientRect(), z = k.width / 280; return JSON.stringify({ over: (n.el.querySelector('.foot').lastChild.getBoundingClientRect().right - k.right) / z, text: n.el.querySelector('.foot').textContent })`);
   console.log(wide); await shot('test-counts'); assert.ok(JSON.parse(wide).over <= 0, 'large counts fit');
   const type = v => inside(`const i = s.querySelector('input'); i.value = '${v}'; i.dispatchEvent(new Event('input'))`), at = () => inside(`return s.querySelector('.people, .bar button[aria-label="Kinds of posts"]').getBoundingClientRect().left + ':' + s.querySelector('.bar button[aria-label="Kinds of posts"]').getBoundingClientRect().left`);
-  const was = await at(); await type('a'); await c.sleep(400); assert.equal(await at(), was, 'a search does not move the buttons'); await shot('test-bar-search');
+  const was = await at(); await type('a'); await c.sleep(400); assert.equal(await at(), was, 'a search does not move the buttons'); {
+    const at = JSON.parse(await inside(`const q = x => { const r = s.querySelector(x).getBoundingClientRect(); return [r.left, r.right]; }; return JSON.stringify([q('.hits'), q('.find button'), q('.find'), q('.count'), q('.side')])`)); assert.ok(at[0][1] <= at[1][0] + 1 && at[2][1] - at[1][1] < 6, 'the X of the search is at its right end, after the count'); assert.ok(at[3][1] < at[4][0] && at[4][1] > 1180, 'the tools are at the far right');
+    await inside(`s.querySelector('.find button').click()`); await c.sleep(400); assert.equal(await inside(`return s.querySelector('input[type=search]').value + s.querySelector('.find button').hidden`), 'true', 'the X clears the search'); await type('a'); await c.sleep(400); } await shot('test-bar-search');
   assert.match(await inside(`return s.querySelector('.status').textContent`), /^\d+ posts$/, 'the count is short'); assert.match(await inside(`return s.querySelector('.count').getAttribute('data-tip')`), /^X counts 1 more/, 'its tooltip tells about missing posts');
   await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1170, y: 22 }); await c.sleep(200); await shot('test-bar-tip');
   await inside(`const i = s.querySelector('input'); i.value = ''; i.dispatchEvent(new Event('input')); s.querySelector('.legend [data-kind=link]').click()`);

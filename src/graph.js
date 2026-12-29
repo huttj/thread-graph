@@ -1,4 +1,4 @@
-(() => {
+(function openGraph() {
   'use strict';
   if (window.__tweetGraph) { window.__tweetGraph.close(); return; }
 
@@ -210,15 +210,18 @@
       for (const n of nodes.values()) {
         if (!isPost(n) || !inTree(n)) continue;
         // Writes a post only when something on it has changed since the last save in this session.
-        const now = JSON.stringify([rootId, n.parent, n.replies, n.checked, n.searched, n.mine, n.quote, n.time, LIVE.map(k => n[k]), n.media.map(m => m.play)]);
+        const now = JSON.stringify([rootId, n.parent, n.replies, n.checked, n.searched, n.mine, n.quote, n.time, n.fresh, n.id === rootId && opened, LIVE.map(k => n[k]), n.media.map(m => m.play)]);
         if (n.savedAs === now) continue;
         n.savedAs = now;
-        const { id, parent, name, handle, avatar, text, links, quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote } = n;
-        s.put({ id, parent, name, handle, avatar, text, links: links.map(({ url, expanded_url, display_url }) => ({ url, expanded_url, display_url })), quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote, ...Object.fromEntries(LIVE.map(k => [k, n[k]])), root: rootId, saved });
+        const { id, parent, name, handle, avatar, text, links, quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote, fresh } = n;
+        s.put({ id, parent, name, handle, avatar, text, links: links.map(({ url, expanded_url, display_url }) => ({ url, expanded_url, display_url })), quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote, fresh, ...(id === rootId ? { opened } : {}), ...Object.fromEntries(LIVE.map(k => [k, n[k]])), root: rootId, saved });
       }
       s.index('saved').openKeyCursor(IDBKeyRange.upperBound(saved - KEEP_DAYS * 864e5)).onsuccess = e => { const c = e.target.result; if (c) { s.delete(c.primaryKey); c.continue(); } };
     } catch { /* the graph continues without saved posts */ }
   }
+  // A reply is new when it is not saved and was written after the thread was last opened. It stays new until the user selects it.
+  const opened = Date.now(); let lastOpened = 0;
+  const isFresh = p => lastOpened > 0 && p.time > lastOpened && !!p.parent && !p.quote && !p.mine && p.handle !== myself()?.handle;
   // Adds the saved posts of the thread that contains this post. Returns the ID of its first post.
   async function restorePosts(id) {
     try {
@@ -228,6 +231,8 @@
       if (!all.some(p => p.id === one.root)) return null;
       // An earlier version saved other posts of a conversation as quotes. This leaves them out.
       const isWrong = p => p.quote && !p.mine && (p.quotedId || p.quoted?.id) !== p.parent;
+      const first = all.find(p => p.id === one.root), had = new Set(all.map(p => p.id)); lastOpened = first.opened || first.saved;
+      for (const n of nodes.values()) if (!had.has(n.id)) n.fresh = isFresh(n);
       for (const p of all) if (!nodes.has(p.id) && !isWrong(p)) nodes.set(p.id, { ...p, children: [], el: null, h: 0, x: 0, y: 0 });
       return one.root;
     } catch { return null; }
@@ -252,7 +257,7 @@
         if (p.media.length === old.media.length) { old.media.forEach((m, i) => Object.assign(m, p.media[i])); old.drawMedia?.(); }
         continue;
       }
-      nodes.set(p.id, { ...p, children: [], el: null, h: 0, x: 0, y: 0 });
+      nodes.set(p.id, { ...p, fresh: isFresh(p), children: [], el: null, h: 0, x: 0, y: 0 });
       if (old?.el) old.el.remove();
     }
     return fresh;
@@ -293,7 +298,7 @@
   // The author of this tool announces new versions as replies below one post on X. Only replies by the account that wrote that post count.
   // "Thread Graph 12: text" announces version 12, and "Thread Graph: text" is a message. The graph shows the text and a link, and never runs anything from a post.
   // The browser remembers the ID of each reply that the user has hidden, so each one shows until then, and never again.
-  const BUILD = 15, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
+  const BUILD = 16, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
   const answerTo = id => `https://x.com/intent/post?in_reply_to=${id}`;
   let newsAt = 0, newsList = [];
   const kept = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(`tweet-graph-${k}`)); localStorage.setItem(`tweet-graph-${k}`, JSON.stringify(v)); } catch { /* storage is blocked */ } return null; };
@@ -512,7 +517,7 @@
   const DOES = { question: 'help', claim: 'claim', argument: 'scale', pushback: 'hand', advice: 'bulb', story: 'book', joke: 'laugh', reaction: 'smile', link: 'link' }, SOUNDS = ['warm', 'amused', 'hopeful', 'critical', 'angry', 'sarcastic', 'worried', 'sad', 'mixed'];
   const FACE = { critical: 'frown', sad: 'frown', worried: 'frown', angry: 'angry', sarcastic: 'meh', mixed: 'meh' }, signOf = k => k.does === 'reaction' ? k.sounds ? FACE[k.sounds] || 'smile' : 'meh' : DOES[k.does || 'link'];
   let kindsOn = true, tint = false, only = null; // `tint` colors the whole card.
-  // `only` is the kind that the user chose in the legend.
+  // `only` is the set of kinds and feelings that the user chose in the legend. A post fits with one of the kinds and one of the feelings.
   try { kindsOn = localStorage.getItem('tweet-graph-kinds') !== 'off'; tint = localStorage.getItem('tweet-graph-tint') === 'on'; } catch { /* storage is blocked */ }
   // A link is not a kind from the net: a pattern finds it, and the post keeps its other kind too. The net has a limit for each kind. On threads that it had not seen, 78% of the icons and 70% of the colors were right with these limits.
   const MEANS = { question: 'It wants an answer.', claim: 'It states a fact or news.', argument: 'It reasons about how things are or should be.', pushback: 'It disagrees, doubts or corrects.', advice: 'It tells someone what to do.', story: 'It tells what happened.', joke: 'It wants to be funny.', reaction: 'It shows a feeling, and little else.', link: 'It points to a page or a post.' };
@@ -535,7 +540,7 @@
     const undo = el('button', { hidden: !labels[n.id], onclick: () => { delete labels[n.id]; try { localStorage.setItem('tweet-graph-labels', JSON.stringify(labels)); } catch { /* storage is blocked */ } n.kind = null; paintKinds(); closeMenu(); } }, 'Undo'), send = away('', { className: 'go', hidden: true }, 'Report on X');
     menu = el('div', { className: 'menu why', role: 'dialog', 'aria-label': 'About this label' }, el('b', {}, labels[n.id] ? 'Your label' : [r.known || !linked ? cap(now[0]) : 'Link', now[1] !== 'neutral' && now[1]].filter(Boolean).join(' · ')), !labels[n.id] && el('div', {}, MEANS[r.known || !linked ? r.act : 'link'] || ''),
       !labels[n.id] && r.known && why(r.act, 'does', KINDS.indexOf(r.act)), !labels[n.id] && r.felt && why(r.tone, 'sounds', FEELINGS.indexOf(r.tone)), !labels[n.id] && r.second && el('div', {}, `It could also be: ${r.second}.`),
-      ...(n.draft ? [el('p', {}, 'Only you see this label.')] : [el('p', {}, 'Wrong? Choose what fits.'), chips(KINDS.filter(k => k !== 'link'), 0), chips(FEELINGS, 1), el('div', { className: 'row' }, undo, send)]));
+      ...(n.draft ? [el('p', {}, 'This is how your draft reads to the net. The label is not posted.')] : [el('p', {}, 'Wrong? Choose what fits.'), chips(KINDS.filter(k => k !== 'link'), 0), chips(FEELINGS, 1), el('div', { className: 'row' }, undo, send)]));
     pane.append(menu); const p = pane.getBoundingClientRect(), b = button.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(b.right - p.left + 8, p.width - menu.offsetWidth - 8))}px`; menu.style.top = `${Math.max(view.offsetTop + 8, Math.min(b.top - p.top - 8, p.height - menu.offsetHeight - 8))}px`;
   }
@@ -569,6 +574,8 @@
     comment: ['M7.9 20A9 9 0 1 0 4 16.1L2 22Z'],
     repost: ['m2 9 3-3 3 3', 'M13 18H7a2 2 0 0 1-2-2V6', 'm22 15-3 3-3-3', 'M11 6h6a2 2 0 0 1 2 2v10'],
     bookmark: ['m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'],
+    wait: ['M21 12a9 9 0 1 1-6.219-8.56'],
+    chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
     share: ['M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8', 'm16 6-4-4-4 4', 'M12 2v13'],
     quote: ['M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z', 'M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'],
     play: ['m6 3 14 9-14 9V3z'], pause: ['M8 4v16', 'M16 4v16'], left: ['m15 18-6-6 6-6'], right: ['m9 18 6-6-6-6'],
@@ -581,6 +588,7 @@
     link: ['M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'],
     scale: ['m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z', 'm2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z', 'M7 21h10', 'M12 3v18', 'M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2'],
     ...Object.fromEntries(Object.entries({ smile: ['M8 14s1.5 2 4 2 4-2 4-2'], frown: ['M16 16s-1.5-2-4-2-4 2-4 2'], meh: ['M8 15h8'], laugh: ['M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z'], angry: ['M16 16s-1.5-2-4-2-4 2-4 2', 'M7.5 8 10 9', 'm14 9 2.5-1'] }).map(([k, v]) => [k, ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20', ...v, ...(k === 'angry' ? ['M9 10h.01', 'M15 10h.01'] : ['M9 9h.01', 'M15 9h.01'])]])),
+    sliders: ['M21 4L14 4M10 4L3 4M21 12L12 12M8 12L3 12M21 20L16 20M12 20L3 20M14 2L14 6M8 10L8 14M16 18L16 22'],
     user: ['M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2', 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8'],
     copy: ['M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2', 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],
     shapes: ['M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z', 'M4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1', 'M17.5 14a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7'],
@@ -594,16 +602,35 @@
     return s;
   }
 
-  // The light always finishes its lap: a post with many pages of replies loads in several steps, and a new light for each step would start again at the corner.
-  // The light is a line on the border, so that it bends around the corners. Lines of different lengths with the same front make its tail, and the shortest ones are its bright front.
-  const LAP = 2200;
+  // The light: a dot with a cloud around it, like a small ghost. It goes around the card in two pushes for each lap, and rests at two corners.
+  // The cloud is a stack of round lines from wide to thin. At rest they all lie around the dot. In motion each line reaches back, the thin ones the farthest, so the tail has a
+  // sharp tip. The light always goes on to a corner: a post with many pages of replies loads in several steps, and a new light for each step would jump.
+  const LAP = 3200, LINES = 26, moves = {}, ending = new Map();
+  // The movement of each line, for cards of about the same size. `around` is the length of the border in pixels.
+  function lightMoves(around) {
+    const size = Math.max(1, Math.round(around / 200)) * 200; if (moves[size]) return moves[size];
+    const F = 128, ease = x => { let a = 0, b = 1; for (let i = 0; i < 18; i++) { const m = (a + b) / 2; if (1.8 * m * (1 - m) ** 2 + 1.2 * m * m * (1 - m) + m ** 3 < x) a = m; else b = m; } return 3 * a * a * (1 - a) + a ** 3; };
+    const at = t => { const h = t * 2, n = Math.floor(h); return (n + ease(h - n)) * 50; }, place = [], speed = []; // Places are in percent of the border.
+    for (let f = 0; f <= F; f++) { place.push(at(f / F)); speed.push(place[f] - at(f / F - 200 / LAP)); }
+    const top = Math.max(...speed), tail = Math.min(15, 15000 / size);
+    return moves[size] = Array.from({ length: LINES + 1 }, (_, i) => { const k = i / LINES, dot = i === LINES; return place.map((p, f) => {
+      const v = speed[f] / top, w = dot ? 8 : Math.max(0.6, 17 * k ** 1.5 * (1 + 0.07 * Math.sin(2 * Math.PI * (5 * f / F + k * 1.3)))), len = dot ? 0.05 : Math.max(0.05, tail * v * (1 - k)), back = dot ? 0 : Math.max(0, w - 8) / 2 / size * 100 * v;
+      return { strokeDasharray: `${len}px ${100 - len}px`, strokeDashoffset: `${len - p + back}px`, strokeWidth: `${w}px` };
+    }); });
+  }
   function showBusy(n, on) {
     if (!n?.el) return;
     const old = n.el.querySelector(':scope > .flare'); n.el.classList.toggle('busy', on);
-    if (old) { clearTimeout(old.end); if (!on) { const rest = LAP - (performance.now() - old.from) % LAP; old.end = setTimeout(() => old.remove(), rest < 700 ? rest + LAP : rest); } } // Near the end of a lap, the next page can still come: one more lap.
-    if (old || !on) return;
+    if (old) {
+      clearTimeout(old.end); ending.delete(old); if (on) return;
+      // It ends at the next corner where it rests. Near that corner, the next page can still come: then it goes on to the other one. At most three lights are on their last way.
+      // Without `cancel`, the browser keeps the animations of a removed light running.
+      const way = LAP / 2, rest = way - (performance.now() - old.from) % way, end = () => { clearTimeout(old.end); ending.delete(old); for (const a of old.getAnimations({ subtree: true })) a.cancel(); old.remove(); }; old.end = setTimeout(end, rest < 700 ? rest + way : rest);
+      ending.set(old, end); if (ending.size > 3) ending.values().next().value(); return;
+    }
+    if (!on) return;
     const s = document.createElementNS(SVG, 'svg'); s.setAttribute('class', 'flare'); s.setAttribute('aria-hidden', 'true');
-    for (const l of [22, 16, 11, 7, 3, 0.6]) { const q = document.createElementNS(SVG, 'rect'); for (const [k, v] of [['width', '100%'], ['height', '100%'], ['rx', 4], ['pathLength', 100]]) q.setAttribute(k, v); q.style.setProperty('--l', `${l}px`); s.append(q); }
+    lightMoves(2 * (n.el.offsetWidth + n.el.offsetHeight)).forEach(m => { const q = document.createElementNS(SVG, 'rect'); for (const [a, b] of [['width', '100%'], ['height', '100%'], ['rx', 4], ['pathLength', 100]]) q.setAttribute(a, b); s.append(q); q.animate(m, { duration: LAP, iterations: Infinity }); });
     s.from = performance.now(); n.el.append(s);
   }
 
@@ -611,17 +638,19 @@
 :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; }
 * { box-sizing: border-box; }
 .back { --bg: #f4f4f5; --card: #fff; --text: #18181b; --dim: #62626b; --line: #d4d4d8; --edge: #a1a1aa; --accent: #1a73c7; --mark: #fff1b8; --like: #d01865; --repost: #0b7a4b;
-  --hot: #063f78; --keep: 85%; --warm: #a86200; --amused: #857000; --critical: #b5502a; --angry: #c42f2f; --sarcastic: #8543cf; --worried: #4b6584; --sad: #3f62b8; --hopeful: #1b7f47; --mixed: #b23a86;
+  --new: #0b7a4b; --flare: #f26a00; --hot: #ffd84d; --keep: 85%; --warm: #a86200; --amused: #857000; --critical: #b5502a; --angry: #c42f2f; --sarcastic: #8543cf; --worried: #4b6584; --sad: #3f62b8; --hopeful: #1b7f47; --mixed: #b23a86;
   position: absolute; inset: 0; background: rgb(0 0 0 / .45); font: 13px/1.42 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--text); }
 .back.dark { --bg: #17181c; --card: #24262b; --text: #ececf0; --dim: #a5a7b0; --line: #3d4048; --edge: #656975; --accent: #4aa3ef; --mark: #57490f; --like: #ff5c9e; --repost: #35c287;
-  --hot: #fff; --keep: 74%; --warm: #f0ae48; --amused: #e0d055; --critical: #ff9d70; --angry: #ff6b6b; --sarcastic: #bb95ff; --worried: #a3bad4; --sad: #86a8ff; --hopeful: #5acb8c; --mixed: #f08ac8; }
+  --new: #3fcf82; --flare: var(--accent); --hot: #fff; --keep: 74%; --warm: #f0ae48; --amused: #e0d055; --critical: #ff9d70; --angry: #ff6b6b; --sarcastic: #bb95ff; --worried: #a3bad4; --sad: #86a8ff; --hopeful: #5acb8c; --mixed: #f08ac8; }
 .bar { position: relative; z-index: 6; }
 .pane { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; outline: none; }
 .bar [data-tip] { position: relative; }
 .bar [data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: 6; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; line-height: 1.42; color: var(--card); background: var(--text); pointer-events: none; }
 .bar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: var(--card); border-bottom: 1px solid var(--line); border-radius: 0; }
-.find { position: relative; } .hits { position: absolute; right: 8px; top: 5px; color: var(--dim); font-size: 12px; pointer-events: none; font-variant-numeric: tabular-nums; } .find:has(.hits:not([hidden])) input { padding-right: 74px; }
-.bar .count { flex: 1; min-width: 0; display: flex; justify-content: flex-end; } .bar .count[data-tip]:hover::after { left: auto; right: 0; width: 270px; padding: 4px 8px; white-space: normal; }
+.find { position: relative; } .hits { position: absolute; right: 28px; top: 5px; color: var(--dim); font-size: 12px; pointer-events: none; font-variant-numeric: tabular-nums; } .find input { padding-right: 28px; } .find:has(.hits:not([hidden])) input { padding-right: 94px; } input::-webkit-search-cancel-button { display: none; }
+.find button { position: absolute; right: 3px; top: 3px; height: 22px; padding: 0 4px; border-color: transparent; background: none; color: var(--dim); } .find button:hover { color: var(--text); }
+.side { display: flex; gap: 6px; } .bar .side [data-tip]:hover::after { left: auto; right: 0; }
+.bar .count { margin-left: auto; min-width: 0; display: flex; } .bar .count[data-tip]:hover::after { left: auto; right: 0; width: 270px; padding: 4px 8px; white-space: normal; }
 .status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
 .news { position: absolute; left: 16px; bottom: 16px; z-index: 4; width: 320px; max-width: calc(100% - 32px); padding: 10px 12px; background: var(--card); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 6px 24px rgb(0 0 0 / .3); overflow-wrap: anywhere; }
 .news b { display: block; margin: 0 26px 3px 0; } .news .row { display: flex; flex-direction: row-reverse; gap: 6px; margin-top: 8px; }
@@ -646,12 +675,12 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; fill: none; stroke: var(--edge); stroke-width: 1.5; }
 .edges path { vector-effect: non-scaling-stroke; }
+.edges .faded { opacity: .22; }
 .edges .path { stroke: var(--accent); stroke-width: 3; }
 .card { position: absolute; left: 0; top: 0; width: 280px; padding: 8px 10px 6px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) { .card.new { animation: in .3s ease-out; } @keyframes in { from { opacity: 0; } } }
 .card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 :where(.world.tint:not(.marks)) .card.tone { background: color-mix(in oklab, var(--card) var(--keep), var(--tone)); border-color: color-mix(in oklab, var(--card) 45%, var(--tone)); }
-.world.seek .card:not(.hit, .draft) { opacity: .3; }
 .world.only .card:not(.match, .draft, .on, .picked) { opacity: .22; }
 button.does, button.does:hover { position: relative; top: -1px; display: flex; flex: none; height: 16px; padding: 0; border: none; background: none; color: var(--dim); }
 .menu.why { bottom: auto; z-index: 5; width: 316px; padding: 10px 12px; gap: 4px; overflow-wrap: anywhere; }
@@ -670,6 +699,7 @@ button.does, button.does:hover { position: relative; top: -1px; display: flex; f
 .legend .paint { margin-left: auto; }
 .ppl .no { visibility: hidden; } .ppl i { margin-left: auto; padding-left: 14px; font-style: normal; color: var(--dim); }
 .swatch { width: 12px; height: 12px; border-radius: 3px; background: var(--tone); }
+.card.fresh, .bar .fresh { border-color: var(--new); } .bar .fresh, .card.fresh::after { color: var(--new); font-weight: 600; } .card.fresh { box-shadow: 0 0 0 1px var(--new); } .card.fresh::after { content: 'New'; position: absolute; left: -2px; bottom: calc(100% + 3px); padding: 0 4px; border-radius: 4px; background: var(--bg); font-size: 12px; line-height: 16px; }
 .card.by { background: color-mix(in oklab, var(--card) 84%, var(--who)); border-color: color-mix(in oklab, var(--card) 35%, var(--who)); }
 .card.hit { background: var(--mark); }
 .card.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
@@ -719,16 +749,16 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 .quote { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); }
 .quote .who { margin-bottom: 3px; font-size: 12px; }
 .quote .who img { width: 16px; height: 16px; }
-.said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-wrap; } .quote.open .said { -webkit-line-clamp: none; }
+.quote.long { cursor: pointer; } .quote.long:hover { border-color: var(--edge); }
 .who .name { position: relative; display: flex; min-width: 0; height: auto; padding: 0; gap: 6px; border: none; background: none; text-align: left; }
 .name:hover::after { content: attr(data-handle); position: absolute; left: 0; bottom: calc(100% + 5px); z-index: 2; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; color: var(--card); background: var(--text); pointer-events: none; }
 .card:hover { z-index: 1; }
 /* A small light runs around the border of a post while its replies load. */
-.card:has(> .flare) { border-color: color-mix(in srgb, var(--line) 55%, var(--accent)); }
-.flare { position: absolute; left: -1px; top: -1px; width: calc(100% + 2px); height: calc(100% + 2px); overflow: visible; pointer-events: none; fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 9px var(--accent)); }
-.flare rect { opacity: .3; stroke-dasharray: var(--l) calc(100px - var(--l)); }
-.flare rect:nth-child(5) { stroke: color-mix(in srgb, var(--accent) 30%, var(--hot)); stroke-width: 3; opacity: .85; } .flare rect:nth-child(6) { stroke: var(--hot); stroke-width: 4; opacity: 1; }
-@media (prefers-reduced-motion: no-preference) { .flare rect { animation: round ${LAP}ms linear infinite; } @keyframes round { from { stroke-dashoffset: var(--l); } to { stroke-dashoffset: calc(var(--l) - 100px); } } }
+.card:has(> .flare):not(.on) { border-color: color-mix(in srgb, var(--line) 55%, var(--flare)); }
+.flare { position: absolute; left: -1px; top: -1px; width: calc(100% + 2px); height: calc(100% + 2px); overflow: visible; pointer-events: none; fill: none; stroke: var(--flare); stroke-linecap: round; filter: drop-shadow(0 0 5px var(--flare)); }
+.flare rect { opacity: .2; stroke-dasharray: 0 100; } .flare rect:last-child { opacity: 1; stroke: var(--hot); }
+.tiny .flare { display: none; }
 @media (prefers-reduced-motion: reduce) { .flare { display: none; } }
 .foot { display: flex; align-items: center; justify-content: space-between; margin: 5px -5px 0; color: var(--dim); font-size: 12px; }
 .foot .icon { width: 15px; height: 15px; }
@@ -745,7 +775,15 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 .menu button { border: none; justify-content: flex-start; }
 .menu button:focus-visible { outline-offset: -2px; }
 .menu.all { bottom: auto; z-index: 4; }
-.menu.copy { z-index: 7; }
+.menu.filters { width: 288px; padding: 10px 12px; gap: 6px; } .filters .head { display: flex; justify-content: space-between; } .filters .head b { font-weight: 400; color: var(--dim); font-variant-numeric: tabular-nums; }
+.filters label { white-space: nowrap; display: flex; align-items: center; gap: 7px; margin-top: 4px; cursor: pointer; } .filters label input { appearance: none; position: relative; flex: none; width: 28px; height: 16px; margin: 0; padding: 0; border: none; border-radius: 8px; background: var(--edge); cursor: pointer; transition: background .12s; } .filters label input::before { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .12s; } .filters label input:checked { background: var(--accent); } .filters label input:checked::before { transform: translateX(12px); } .filters label i { margin-left: auto; font-style: normal; color: var(--dim); font-size: 12px; }
+.range { padding: 0 7px; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; } .bars { display: flex; align-items: flex-end; gap: 1px; height: 40px; margin-bottom: -4px; } .bars i { flex: 1; border-radius: 1px 1px 0 0; background: var(--edge); opacity: .45; } .bars .in { background: var(--accent); opacity: .85; }
+.track { position: relative; height: 24px; } .track::before { content: ''; position: absolute; left: 0; right: 0; top: 10px; height: 4px; border-radius: 2px; background: var(--line); }
+.track i { position: absolute; top: 6px; width: 1px; height: 12px; margin-left: -.5px; background: var(--dim); opacity: .6; } .fill { position: absolute; top: 10px; height: 4px; border-radius: 2px; background: var(--accent); cursor: grab; }
+.knob { position: absolute; top: 5px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--accent); }
+.knob:focus, .fill:focus { outline: none; } .knob:focus { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent); } .fill:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+.ticks { position: relative; height: 15px; font-size: 11px; line-height: 15px; color: var(--dim); font-variant-numeric: tabular-nums; } .ticks span { position: absolute; transform: translateX(-50%); }
+.menu.out { right: 6px; } .wait .icon { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } } .menu.copy { z-index: 7; }
 .box { margin-top: 0; cursor: default; }
 .box textarea { display: block; width: 100%; min-height: 62px; overflow: hidden; padding: 6px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; resize: none; }
 .box textarea::placeholder { color: var(--dim); opacity: 1; }
@@ -774,29 +812,31 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 
   const statusEl = el('div', { className: 'status', role: 'status' }, status), countEl = el('div', { className: 'count' }, statusEl);
   const search = el('input', { type: 'search', placeholder: 'Search posts', 'aria-label': 'Search posts', oninput: runSearch, onkeydown: e => { if (e.key === 'Enter') nextHit(e.shiftKey ? -1 : 1); } });
-  const hitEl = el('span', { className: 'hits', hidden: true }), find = el('div', { className: 'find' }, search, hitEl);
+  const hitEl = el('span', { className: 'hits', hidden: true }), emptyBtn = el('button', { 'aria-label': 'Clear the search', hidden: true, onclick: () => { clearFilters(['search']); search.focus({ preventScroll: true }); } }, icon('x')), find = el('div', { className: 'find' }, search, hitEl, emptyBtn);
   let newsTimer = 0; // Looks each minute if five minutes have passed, and only while the tab is visible.
   const elsewhere = () => !!homeId && startId !== homeId; // Another thread shows, for example the updates.
   const backBtn = el('button', { onclick: e => { if (e.detail > 1) return; if (elsewhere()) openThread(homeId); else close(); } }, icon('left'), 'Back');
   const nameBack = () => { const t = elsewhere() ? 'Back to the first thread' : 'Back to X'; backBtn.setAttribute('aria-label', t); backBtn.setAttribute('data-tip', t); };
   const newsEl = el('div', { className: 'news', hidden: true, role: 'status' });
-  const byBtn = el('button', { hidden: true, onclick: () => showAuthor(null) }), pickBtn = el('button', { hidden: true, onclick: () => clearPicked() });
+  const byBtn = el('button', { hidden: true, onclick: () => showAuthor(null) }), pickBtn = el('button', { hidden: true, onclick: () => clearPicked() }), clearBtn = el('button', { hidden: true, 'data-tip': 'Escape twice does this too', onclick: () => { clearFilters(Object.keys(CLEAR)); pane.focus({ preventScroll: true }); } }, ' ', icon('x'));
   const stopBtn = el('button', { onclick: () => { if (running) stopped = true; else if (finished || paused) reloadAll(); else run(); } }, icon('stop')), moreBtn = el('button', { className: 'go', hidden: true, onclick: () => run() }, icon('play'), 'Continue');
   const ib = (name, label, fn) => el('button', { 'aria-label': label, onclick: fn }, icon(name));
   const edges = document.createElementNS(SVG, 'svg'); edges.setAttribute('class', 'edges');
-  const allEdges = document.createElementNS(SVG, 'path'), pathEdges = document.createElementNS(SVG, 'path'), quoteEdges = document.createElementNS(SVG, 'path');
+  const allEdges = document.createElementNS(SVG, 'path'), pathEdges = document.createElementNS(SVG, 'path'), fadedEdges = document.createElementNS(SVG, 'path'), quoteEdges = document.createElementNS(SVG, 'path');
   quoteEdges.setAttribute('stroke-dasharray', '6 5');
-  pathEdges.setAttribute('class', 'path'); edges.append(allEdges, quoteEdges, pathEdges);
+  pathEdges.setAttribute('class', 'path'); fadedEdges.setAttribute('class', 'faded'); edges.append(fadedEdges, allEdges, quoteEdges, pathEdges);
   const legend = el('div', { className: 'legend', hidden: true, role: 'group', 'aria-label': 'Kinds of posts' });
-  const kindsBtn = el('button', { onclick: () => { kindsOn = !kindsOn; only = null; try { localStorage.setItem('tweet-graph-kinds', kindsOn ? 'on' : 'off'); } catch { /* storage is blocked */ } paintKinds(); } }, icon('shapes')); kindsBtn.setAttribute('aria-label', 'Kinds of posts'); kindsBtn.setAttribute('data-tip', 'Kinds of posts');
+  const kindsBtn = el('button', { onclick: () => { kindsOn = !kindsOn; only = null; try { localStorage.setItem('tweet-graph-kinds', kindsOn ? 'on' : 'off'); } catch { /* storage is blocked */ } refilter(); } }, icon('shapes')); kindsBtn.setAttribute('aria-label', 'Kinds of posts'); kindsBtn.setAttribute('data-tip', 'Kinds of posts');
   const peopleBtn = el('button', { className: 'people', hidden: true, 'aria-haspopup': 'menu', onpointerdown: e => { if (e.button) return; e.preventDefault(); const again = menu?.classList.contains('ppl'); closeMenu(); if (!again) openPeople(); }, onclick: e => { if (!e.detail && !menu) openPeople(); } });
+  const filterBtn = el('button', { 'aria-label': 'Filters', 'data-tip': 'Filter by likes and threads', 'aria-haspopup': 'dialog', onclick: () => { const again = menu?.classList.contains('filters'); closeMenu(); if (!again && rootId) openFilters(); } }, icon('sliders'));
   const tipped = b => { b.setAttribute('data-tip', b.getAttribute('aria-label')); return b; };
   const copyBtn = tipped(ib('copy', 'Copy the posts as text', () => openCopy()));
   const world = el('div', { className: 'world' }, edges);
   const view = el('div', { className: 'view' }, world);
+  const newBtn = el('button', { className: 'fresh', hidden: true, onclick: () => showNew(!newOnly) }, 'new'), seenBtn = tipped(ib('check', 'Mark all as seen', () => { for (const n of nodes.values()) n.fresh = false; showNew(false); })); newBtn.setAttribute('data-tip', 'Replies since you last opened this thread');
   const pane = el('div', { className: 'pane', tabIndex: -1, role: 'dialog', 'aria-label': 'Thread graph' },
-    el('div', { className: 'bar' }, backBtn, find, peopleBtn, kindsBtn, copyBtn, stopBtn, tipped(ib('fit', 'Show the whole thread', fit)),
-      ib('minus', 'Zoom out', () => zoom(1 / 1.3)), ib('plus', 'Zoom in', () => zoom(1.3)), byBtn, pickBtn, countEl, moreBtn), legend, view, newsEl);
+    el('div', { className: 'bar' }, backBtn, find, filterBtn, peopleBtn, kindsBtn, newBtn, seenBtn, clearBtn, byBtn, pickBtn, countEl, moreBtn,
+      el('div', { className: 'side' }, copyBtn, stopBtn, tipped(ib('fit', 'Show the whole thread', fit)), ib('minus', 'Zoom out', () => zoom(1 / 1.3)), ib('plus', 'Zoom in', () => zoom(1.3)))), legend, view, newsEl);
   const back = el('div', { className: 'back', onpointerdown: e => { if (e.target === back) { e.preventDefault(); pane.focus({ preventScroll: true }); } } }, pane);
   const bg = (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || []).map(Number);
   const pageDark = bg.length >= 3 && bg[3] !== 0 ? bg[0] + bg[1] + bg[2] < 384 : /dark/.test(getComputedStyle(document.documentElement).colorScheme);
@@ -849,7 +889,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     try {
       await until(() => !running, 15000); if (closed || running) return;
       if (rootId && connected) await savePosts();
-      homeId ||= rootId; byHandle = only = people = lineEnd = selected = clicked = null; search.value = ''; runSearch(null);
+      homeId ||= rootId; threadsOnly = false; byHandle = only = people = newOnly = likes = lineEnd = selected = clicked = null; search.value = ''; runSearch(null); order = []; clearBtn.hidden = true;
       emptyGraph(id); nameBack(); stopBtn.hidden = false;
       run().then(() => { if (focus && nodes.has(focus) && !closed) select(focus); });
     } finally { moving = false; }
@@ -862,7 +902,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   function emptyGraph(id) {
     for (const n of nodes.values()) n.el?.remove();
     nodes.clear(); received.clear(); verified.clear(); goneIds.clear(); expanded.clear(); seenCursors.clear(); queue.length = 0; shown = []; closeJot(); clearPicked();
-    startId = id; rootId = null; connected = paused = false; savedCount = 0; camera.set = false; drafts.clear(); notes.clear(); drawEdges(); paintKinds();
+    startId = id; rootId = null; connected = paused = false; savedCount = lastOpened = 0; camera.set = false; drafts.clear(); notes.clear(); drawEdges(); paintKinds();
   }
   function showMessage(text, reload) {
     setStatus('');
@@ -914,20 +954,89 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   const PEOPLE = { follows: ['People I follow', n => n.follows], followers: ['People who follow me', n => n.followsMe], mutuals: ['Mutuals', n => n.follows && n.followsMe], any: ['Any of these', n => n.follows || n.followsMe] };
   let people = null;
   function openPeople() {
-    const count = k => new Set(shown.filter(n => isPost(n) && PEOPLE[k][1](n)).map(n => n.handle)).size, choose = k => { closeMenu(); people = k; paintKinds(); pane.focus({ preventScroll: true }); };
+    const count = k => new Set(whole.filter(n => isPost(n) && PEOPLE[k][1](n)).map(n => n.handle)).size, choose = k => { closeMenu(); people = k; refilter(); pane.focus({ preventScroll: true }); };
     menu = el('div', { className: 'menu all copy ppl', role: 'menu' }, ...[null, ...Object.keys(PEOPLE)].map(k => { const b = el('button', { role: 'menuitemradio', 'aria-checked': people === k, className: people === k ? 'on' : '', onclick: () => choose(k) }, icon('check', people === k ? '' : 'no'), k ? PEOPLE[k][0] : 'Everyone', k && el('i', {}, count(k))); b.choose = () => choose(k); return b; }));
     pane.append(menu); const p = pane.getBoundingClientRect(), b = peopleBtn.getBoundingClientRect(); menu.style.top = `${b.bottom - p.top + 4}px`; menu.style.left = `${Math.max(4, Math.min(b.left - p.left, p.width - menu.offsetWidth - 4))}px`; menu.querySelector('.on').focus({ preventScroll: true });
     // As in a native menu: press, drag to an entry, release. A release on the button keeps the menu open.
     const mine = menu, up = e => { const at = shadow.elementFromPoint(e.clientX, e.clientY)?.closest?.('.ppl button'); if (menu !== mine) return; if (at) at.choose(); else if (!peopleBtn.contains(shadow.elementFromPoint(e.clientX, e.clientY))) closeMenu(); };
     window.addEventListener('pointerup', up, { once: true });
   }
+  // Filters: a range of likes dims the other posts, and "Threads only" takes the replies without an answer out of the graph.
+  let likes = null, threadsOnly = false;
+  const isSingle = c => isReply(c) && !c.mine && !c.children.length && (finished || !c.replies); // While the thread loads, a reply with answers stays.
+  function openFilters() {
+    const max = Math.max(1, ...whole.filter(n => isPost(n) && n.id !== rootId).map(n => n.likes || 0)), value = el('b', {});
+    const say = () => { const k = whole.filter(n => isPost(n) && fits(n)).length; value.textContent = likes ? `${likes[0] === likes[1] ? short(likes[0]) : `${short(likes[0])}–${short(Math.min(likes[1], max))}`} · ${nPosts(k)}` : 'Any'; };
+    let next = 0; const paint = () => { say(); next ||= requestAnimationFrame(() => { next = 0; if (!closed) refilter(); }); };
+    const toggle = (label, hint, on, run) => el('label', {}, el('input', { type: 'checkbox', role: 'switch', checked: on, onchange: e => { run(e.target.checked); refilter(); say(); } }), label, el('i', {}, hint));
+    menu = el('div', { className: 'menu all copy filters', role: 'dialog', 'aria-label': 'Filters' }, el('div', { className: 'head' }, 'Likes', value), rangeSlider(whole.filter(n => isPost(n) && n.id !== rootId).map(n => n.likes || 0), max, likes, v => { likes = v; paint(); }),
+      toggle('Threads only', 'hides single replies', threadsOnly, v => { threadsOnly = v; }),
+      toggle('Fade the others', 'instead of hiding', fade, v => { fade = v; try { localStorage.setItem('tweet-graph-fade', v ? 'on' : 'off'); } catch { /* storage is blocked */ } }));
+    say(); pane.append(menu); const p = pane.getBoundingClientRect(), b = filterBtn.getBoundingClientRect(); menu.style.top = `${b.bottom - p.top + 4}px`; menu.style.left = `${Math.max(4, Math.min(b.left - p.left, p.width - menu.offsetWidth - 4))}px`; menu.querySelector('.fill').focus({ preventScroll: true });
+  }
+  // A range with two ends on a log scale. A drag of the part between them moves the whole window. Past an end the window gets shorter, and it grows
+  // again on the way back. The ends and the window snap to the marks, a double click selects everything, and the arrow keys move the part with the focus.
+  // The bars above it show how many values lie at each place. Their height is a square root, so that a few posts can be seen next to many.
+  function rangeSlider(values, max, range, change) {
+    const C = 2, place = n => Math.log1p(n / C) / Math.log1p(max / C), stops = [0, ...[10, 100, 1e3, 1e4, 1e5, 1e6].filter(n => n < max && place(n) < 0.9), max], marks = stops.map(place);
+    const at = u => { const i = marks.findIndex(m => Math.abs(m - u) < 1e-6); return i >= 0 ? stops[i] : Math.round(C * Math.expm1(u * Math.log1p(max / C))); }, fit = u => Math.max(0, Math.min(1, u)), snap = u => marks.find(m => Math.abs(m - u) < 0.015) ?? u;
+    let a = range ? fit(place(range[0])) : 0, w = (range ? fit(place(range[1])) : 1) - a; // The window: it can begin before 0 or end after 1.
+    const knob = label => el('span', { className: 'knob', role: 'slider', tabIndex: 0, 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': max }), low = knob('Fewest likes'), high = knob('Most likes'), fill = el('span', { className: 'fill', role: 'group', tabIndex: 0, 'aria-label': 'The range. The arrow keys move it.' });
+    const BARS = 32, bins = Array(BARS).fill(0); for (const v of values) bins[Math.min(BARS - 1, Math.floor(place(v) * BARS))]++;
+    const top = Math.sqrt(Math.max(1, ...bins)), bars = bins.map(k => { const b = el('i', {}); b.style.height = `${k ? Math.max(6, Math.sqrt(k) / top * 100) : 0}%`; return b; });
+    const show = () => { const x = fit(a), z = fit(a + w); bars.forEach((b, i) => b.classList.toggle('in', (i + 1) / BARS > x + 1e-6 && i / BARS < z - 1e-6 || (x === z && Math.min(BARS - 1, Math.floor(x * BARS)) === i))); low.style.left = `${x * 100}%`; high.style.left = `${z * 100}%`; fill.style.left = `${x * 100}%`; fill.style.width = `${(z - x) * 100}%`; low.setAttribute('aria-valuenow', at(x)); high.setAttribute('aria-valuenow', at(z)); return [x, z]; };
+    const set = (x, y) => { a = x; w = y; const [l, h] = show(); change(l <= 0 && h >= 1 ? null : [at(l), h >= 1 ? Infinity : at(h)]); };
+    const slide = d => set(Math.max(-w, Math.min(1, a + d)), w), low_ = u => { const z = fit(a + w), x = Math.min(fit(u), z); set(x, z - x); }, high_ = u => { const x = fit(a); set(x, Math.max(fit(u), x) - x); };
+    const box = el('div', { className: 'range', ondblclick: () => { set(0, 1); fill.focus({ preventScroll: true }); }, onkeydown: e => {
+      const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key] * (e.shiftKey ? 0.06 : 0.01); if (!d) return;
+      e.preventDefault(); e.stopPropagation(); const t = e.target; if (t === low) low_(fit(a) + d); else if (t === high) high_(fit(a + w) + d); else slide(d);
+    }, onpointerdown: e => {
+      if (e.button) return; e.preventDefault();
+      const r = track.getBoundingClientRect(), pos = v => (v.clientX - r.left) / r.width, u = pos(e), x = fit(a), z = fit(a + w), near = v => Math.abs(v - u) * r.width <= 9, a0 = a, w0 = w;
+      const part = near(x) && near(z) ? fill : near(x) ? low : near(z) ? high : u > x && u < z ? fill : u < x ? low : high;
+      const move = v => {
+        if (part !== fill) { (part === low ? low_ : high_)(snap(fit(pos(v)))); return; }
+        let d = pos(v) - u; const jumps = marks.flatMap(m => [m - a0 - d, m - a0 - w0 - d]).filter(j => Math.abs(j) < 0.015).sort((p, q) => Math.abs(p) - Math.abs(q)); d += jumps[0] || 0;
+        set(Math.max(-w0, Math.min(1, a0 + d)), w0);
+      };
+      box.setPointerCapture(e.pointerId); part.focus({ preventScroll: true }); if (part !== fill) move(e);
+      box.onpointermove = move; box.onpointerup = box.onpointercancel = box.onlostpointercapture = () => { box.onpointermove = null; };
+    } }), track = el('div', { className: 'track' }, ...marks.slice(1, -1).map(m => { const i = el('i', {}); i.style.left = `${m * 100}%`; return i; }), fill, low, high);
+    box.append(el('div', { className: 'bars', 'aria-hidden': 'true' }, ...bars), track, el('div', { className: 'ticks' }, ...stops.map((n, i) => { const t = el('span', {}, short(n)); t.style.left = `${marks[i] * 100}%`; return t; }))); show(); return box;
+  }
+  // Hides the posts that the filters leave out, or fades them (`fade`). A post stays, faded, when a post that fits is below it.
+  let fade = false, whole = []; try { fade = localStorage.getItem('tweet-graph-fade') === 'on'; } catch { /* storage is blocked */ }
+  // `whole` holds the posts before the filters: the counts, the menus and the slider are about these.
+  let query = '', order = [], lastEscape = 0; // `order` holds the filters that are on, the newest last.
+  const CLEAR = { search: () => { search.value = query = ''; }, kind: () => { only = null; }, people: () => { people = null; }, fresh: () => { newOnly = null; }, likes: () => { likes = null; }, threads: () => { threadsOnly = false; } };
+  const filtering = () => !!(query || only || people || newOnly || likes || threadsOnly);
+  function clearFilters(names) { for (const k of names) CLEAR[k](); refilter(); runSearch(null); }
+  const chose = (group, has) => { const l = [...only].filter(group); return !l.length || l.some(x => has.includes(x)); };
+  function fits(n) {
+    const k = only && kindsOn && handNet ? kindOf(n) : null;
+    return (!query || `${n.name} @${n.handle} ${n.text}`.toLowerCase().includes(query)) && !(threadsOnly && n.parent === rootId && isSingle(n)) && (!only || (chose(x => DOES[x], [k?.does, k?.link && 'link']) && chose(x => !DOES[x], [k?.sounds]))) && (!people || !!PEOPLE[people][1](n)) && (!newOnly || newOnly.has(n) || !!n.fresh) && (!likes || n.id === rootId || ((n.likes || 0) >= likes[0] && (n.likes || 0) <= likes[1]));
+  }
+  // After a change of a filter. The view moves only when no post that fits is in it, and it goes back when the filters are off again, unless the user moved it.
+  let home = null; // { from, to }: the view before the filters, and the view that they led to.
+  // For a search (`all`), it moves until all results show.
+  function refilter(all) {
+    const on = { search: query, kind: only, people, fresh: newOnly, likes, threads: threadsOnly }; order = order.filter(k => on[k]); for (const k in on) if (on[k] && !order.includes(k)) order.push(k);
+    clearBtn.hidden = !order.length; clearBtn.firstChild.data = order.length > 1 ? `Clear ${order.length} filters` : 'Clear the filter';
+    if (!rootId) { paintKinds(); return; }
+    const now = { ...camera }, near = (a, b) => a && b && Math.abs(a.s - b.s) < 1e-3 && Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2, same = !!home && (near(aim, home.to) || near(now, home.to));
+    cancelAnimationFrame(flight); aim = null; refresh();
+    if (!filtering()) { if (same && home.from) flyTo(home.from); home = null; return; }
+    home = { from: !home ? now : same ? home.from : null, to: { ...camera } };
+    const v = viewBox(0), list = shown.filter(n => isPost(n) && n.id !== rootId && fits(n)); if (list.length && (all || !list.some(n => n.x + W > v.l && n.x < v.r && n.y + n.h > v.t && n.y < v.b)) && showAll(list)) home.to = aim || { ...camera };
+  }
   function paintKinds() {
-    const count = {}, on = kindsOn && !!handNet, tied = shown.some(n => isPost(n) && n.follows !== undefined);
-    for (const n of shown) {
-      if (!isPost(n)) { n.showLabel?.(); continue; }
+    const count = {}, on = kindsOn && !!handNet, tied = whole.some(n => isPost(n) && n.follows !== undefined);
+    for (const n of whole) {
+      if (!isPost(n)) { if (n.el) n.showLabel?.(); continue; }
       const k = on ? kindOf(n) : null, does = k?.does || null, sounds = k?.sounds || null, link = k?.link ? 'link' : null;
       for (const x of [does, sounds, link]) if (x) count[x] = (count[x] || 0) + 1;
-      n.el.classList.toggle('match', (!only || does === only || sounds === only || link === only) && (!people || !!PEOPLE[people][1](n)));
+if (!n.el) continue;
+      n.el.classList.toggle('match', fits(n));
       const key = `${does} ${sounds} ${k?.second} ${link}`;
       if (n.kindShown === key && n.kindEl === n.el) continue;
       n.kindShown = key; n.kindEl = n.el;
@@ -936,14 +1045,18 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
       const who = n.el.querySelector(':scope > .who'); who.querySelector('.does')?.remove();
       if (does || link) who.append(labelIcon(n, k));
     }
-    world.classList.toggle('only', !!(only || people)); kindsBtn.hidden = !handNet; kindsBtn.classList.toggle('on', on); kindsBtn.setAttribute('aria-pressed', on); legend.hidden = !on;
+    world.classList.toggle('only', filtering()); filterBtn.classList.toggle('on', !!(likes || threadsOnly)); kindsBtn.hidden = !handNet; kindsBtn.classList.toggle('on', on); kindsBtn.setAttribute('aria-pressed', on); legend.hidden = !on;
     peopleBtn.hidden = !tied; peopleBtn.classList.toggle('on', !!people); peopleBtn.setAttribute('aria-label', `Show posts by: ${people ? PEOPLE[people][0] : 'Everyone'}`); if (peopleBtn.lastChild?.data !== (people ? PEOPLE[people][0] : undefined) || !peopleBtn.firstChild) peopleBtn.replaceChildren(icon('user'), ...(people ? [PEOPLE[people][0]] : []));
     world.classList.toggle('tint', on && tint);
-    const now = JSON.stringify([count, only, tint]); if (now === legendNow) return;
+    const now = JSON.stringify([count, [...only || []], tint]); if (now === legendNow) return;
     legendNow = now;
     const focus = legend.contains(shadow.activeElement) && shadow.activeElement.dataset.kind;
-    const item = (x, sign) => { const b = el('button', { className: only === x ? 'on' : '', 'data-kind': x, 'aria-pressed': only === x, onclick: () => { only = only === x ? null : x; paintKinds(); } }, sign, x[0].toUpperCase() + x.slice(1), el('b', {}, count[x])); b.style.setProperty('--tone', `var(--${x})`); return b; };
-    const most = list => list.filter(x => count[x] || only === x).sort((a, b) => (count[b] || 0) - (count[a] || 0));
+    // A click chooses one kind. With Shift, Cmd or Ctrl, a click adds a kind or takes it away.
+    const item = (x, sign) => { const is = !!only?.has(x), b = el('button', { className: is ? 'on' : '', 'data-kind': x, 'aria-pressed': is, onclick: e => {
+      const l = new Set(only); if (!(e.shiftKey || e.metaKey || e.ctrlKey)) { const alone = is && l.size === 1; l.clear(); if (!alone) l.add(x); } else if (!l.delete(x)) l.add(x);
+      only = l.size ? l : null; refilter();
+    } }, sign, x[0].toUpperCase() + x.slice(1), el('b', {}, count[x])); b.style.setProperty('--tone', `var(--${x})`); return b; };
+    const most = list => list.filter(x => count[x] || only?.has(x)).sort((a, b) => (count[b] || 0) - (count[a] || 0));
     legend.replaceChildren(...most(Object.keys(DOES).filter(x => x !== 'link')).map(x => item(x, icon(DOES[x]))), ...most(['link']).map(x => item(x, icon('link'))), el('span', { className: 'gap' }), ...most(SOUNDS).map(x => item(x, el('span', { className: 'swatch' }))), 
       el('button', { className: `paint${tint ? ' on' : ''}`, 'data-kind': 'paint', 'aria-pressed': tint, onclick: () => { tint = !tint; try { localStorage.setItem('tweet-graph-tint', tint ? 'on' : 'off'); } catch { /* storage is blocked */ } paintKinds(); } }, 'Color the cards'));
     if (focus) legend.querySelector(`[data-kind=${focus}]`)?.focus({ preventScroll: true });
@@ -999,13 +1112,13 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     b.sync(false);
     return b;
   }
-  function mediaBox(n) {
+  function mediaBox(n, owner = n) { // `owner` is the post whose card holds the box.
     const box = el('div', { className: 'media' });
     const play = async (m, i) => {
       // A post that was saved by an earlier version has no address for its video. This asks X for the post again.
-      if (!m.play) { try { await step(n.id); } catch { /* the link below still works */ } }
+      if (!m.play && owner === n) { try { await step(n.id); } catch { /* the link below still works */ } }
       if (!m.play) { window.open(postUrl(n), '_blank', 'noopener'); return; }
-      n.big = !m.gif; draw(); remeasure(n);
+      n.big = !m.gif; draw(); remeasure(owner);
       if (m.gif) box.children[i].sync(true); else box.children[i].play?.().catch(() => {});
     };
     const draw = () => {
@@ -1024,7 +1137,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     };
     draw();
     let drawn = n.media.map(m => m.play).join();
-    n.drawMedia = () => { const now = n.media.map(m => m.play).join(); if (now !== drawn && !n.big) { drawn = now; draw(); n.h = measure(n); } };
+    n.drawMedia = () => { const now = n.media.map(m => m.play).join(); if (now !== drawn && !n.big) { drawn = now; draw(); owner.h = measure(owner); } };
     return box;
   }
   let preview = null;
@@ -1047,17 +1160,30 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     e.preventDefault();
   }
 
-  const quoteCard = q => el('div', { className: 'quote' }, el('div', { className: 'who' }, ...author(q)), el('div', { className: 'said' }, q.text));
+  // The post that `n` quotes: four lines of it. When there is more, a click shows the rest and the pictures, and another click hides them.
+  function quoteCard(q, n) {
+    const said = el('div', { className: 'said' }, ...richText({ links: [], ...q })), media = q.media?.length > 0 && mediaBox({ ...q }, n); if (media) media.hidden = true;
+    const toggle = () => { const open = card.classList.toggle('open'); card.setAttribute('aria-expanded', open); if (media) media.hidden = !open; remeasure(n); };
+    const card = el('div', { className: 'quote', onclick: e => { if (e.shiftKey || moved || !card.classList.contains('long') || e.target.closest('a,button,video')) return; e.stopPropagation(); toggle(); },
+      onkeydown: e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); toggle(); } } },
+    el('div', { className: 'who' }, ...author(q), q.id && el('span', { className: 'time' }, away(postUrl(q), { 'aria-label': `Open the quoted post on X, ${when(q.time)}` }, when(q.time) || 'Open'))), q.text && said, media);
+    new ResizeObserver(() => {
+      if (card.classList.contains('open')) return;
+      const long = !!media || said.scrollHeight > said.clientHeight + 1; card.classList.toggle('long', long);
+      if (long) { card.tabIndex = 0; card.setAttribute('role', 'button'); card.setAttribute('aria-expanded', 'false'); }
+    }).observe(said);
+    return card;
+  }
 
   // The row below a post, in the order that X uses.
   function makeFoot(n) {
     const item = (name, label, run) => { const b = el('button', { className: name, 'aria-label': label, onclick: run }, icon(name), el('span', {})); return b; };
     const comment = item('comment', 'Reply', () => reply(n));
     const repost = item('repost', 'Repost or quote', () => openMenu(n, repost));
-    const quotes = item('quote', 'Load the quotes', () => loadQuotes(n));
+    const quotes = item('quote', 'Quotes', () => openMenu(n, quotes, true));
     const heart = item('heart', 'Like', () => act(n, 'like'));
     const bookmark = item('bookmark', 'Bookmark', () => act(n, 'bookmark'));
-    const share = item('share', 'Copy the link', async () => { try { await navigator.clipboard.writeText(postUrl(n)); tell(share, 'Link copied'); } catch { tell(share, 'The browser did not allow the copy'); } });
+    const share = item('share', 'Share', () => openShare(n, share)); share.setAttribute('aria-haspopup', 'menu');
     let before = '';
     n.showCounts = () => {
       const now = [n.replies, n.reposts, n.likes, n.quotes, n.quoting, n.liked, n.reposted, n.bookmarked].join(); if (now === before) return;
@@ -1077,13 +1203,49 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   }
   let menu = null;
   function closeMenu() { menu?.remove(); menu = null; }
-  function openMenu(n, button) {
-    const again = menu?.parentNode === n.el;
+  function openMenu(n, button, withQuotes) {
+    const again = menu?.from === button;
     closeMenu(); if (again) return;
     const pick = (label, run) => el('button', { role: 'menuitem', onclick: () => { closeMenu(); run(); } }, label);
-    menu = el('div', { className: 'menu', role: 'menu' }, pick(n.reposted ? 'Undo repost' : 'Repost', () => act(n, 'repost')), pick('Quote', () => reply(n, true)));
-    menu.style.left = `${button.offsetLeft}px`;
+    menu = el('div', { className: 'menu', role: 'menu' }, withQuotes && pick(n.quotes === 1 ? 'Show the quote' : `Show the ${short(n.quotes)} quotes`, () => loadQuotes(n)), pick(n.reposted ? 'Undo repost' : 'Repost', () => act(n, 'repost')), pick('Quote', () => reply(n, true)));
+    menu.from = button; menu.style.left = `${button.offsetLeft}px`;
     n.el.append(menu); menu.firstChild.focus({ preventScroll: true });
+  }
+
+  function openShare(n, button) {
+    const again = menu?.parentNode === n.el && menu.classList.contains('out');
+    closeMenu(); if (again) return;
+    const pick = (sign, label, run) => el('button', { role: 'menuitem', onclick: run }, icon(sign), label), mine = () => menu === box && closeMenu();
+    // The menu stays until X's window is there. Chrome puts the share sheet of the system at the pointer.
+    const box = menu = el('div', { className: 'menu out', role: 'menu' }, cookie('ct0') && pick('chat', 'Send via Chat', async e => { const b = e.currentTarget; if (b.classList.contains('wait')) return; b.classList.add('wait'); b.setAttribute('aria-busy', 'true'); b.firstChild.replaceWith(icon('wait')); await sendInChat(n, button, mine); mine(); }),
+      pick('link', 'Copy link', async () => { closeMenu(); try { await navigator.clipboard.writeText(postUrl(n)); tell(button, 'Link copied'); } catch { tell(button, 'The browser did not allow the copy'); } }),
+      navigator.share && pick('share', 'Share via …', () => { closeMenu(); navigator.share({ url: postUrl(n) }).catch(() => {}); }));
+    n.el.append(menu); menu.firstChild.focus({ preventScroll: true });
+  }
+  // X's own window for chats opens over the graph. The user chooses the chat and sends there; the graph sends nothing.
+  async function sendInChat(n, button, shown) {
+    if (sending) return;
+    replyWaits = true;
+    try {
+      await withPage(async () => {
+        replyWaits = false;
+        const post = () => [...document.querySelectorAll('article[data-testid=tweet]')].find(a => a.querySelector(`a[href$="/status/${n.id}"] time`)), more = () => [...post()?.querySelectorAll('[role=group] button[aria-haspopup=menu]:not([data-testid])') || []].at(-1);
+        if (!post()) openInPage(`/${n.handle}/status/${n.id}`);
+        if (!await until(more, 8000)) throw new Error('X did not show this post.');
+        more().click();
+        const list = await until(() => { const l = [...document.querySelectorAll('[role=menu] [role=menuitem]')]; return l.length && l; }, 3000), chat = list && (list.find(x => /chat|message/i.test(x.textContent)) || list[0]);
+        if (!chat) throw new Error('X did not show its share menu.');
+        chat.click();
+        const open = () => location.pathname.startsWith('/messages/compose') || document.querySelector('#layers [role=dialog][aria-modal=true]');
+        if (!await until(open, 4000)) throw new Error('X did not open its chats.');
+        shown();
+        // The graph goes below X's layer with the window, and the rest of X's page is hidden.
+        const hid = []; for (let x = document.querySelector('#layers'); x && x !== document.body; x = x.parentElement) for (const y of x.parentElement.children) if (y !== x && y !== host && y.style) { hid.push([y, y.style.visibility]); y.style.visibility = 'hidden'; }
+        host.style.zIndex = hid.length ? -1 : ''; host.style.display = hid.length ? '' : 'none'; host.inert = true;
+        try { let gone = 0; while (!closed && gone < 3) { await sleep(150); gone = open() ? 0 : gone + 1; } } finally { host.inert = false; host.style.zIndex = host.style.display = ''; for (const [y, v] of hid) y.style.visibility = v; }
+      });
+      if (!closed) pane.focus({ preventScroll: true });
+    } catch (e) { if (!closed) tell(button, `${e.message} Copy the link instead.`); }
   }
 
   // Shows the change at once, and takes it back if X does not accept it.
@@ -1108,7 +1270,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
       el('div', { className: 'who' }, ...author(n), el('span', { className: 'time' }, n.quote && 'Quote · ', away(postUrl(n), { 'aria-label': `Open the post on X, ${when(n.time)}` }, when(n.time) || 'Open'))),
       n.text && el('div', { className: 'text' }, ...richText(n)),
       n.media.length > 0 && mediaBox(n),
-      n.quoted && quoteCard(n.quoted),
+      n.quoted && quoteCard(n.quoted, n),
       makeFoot(n));
   }
 
@@ -1371,7 +1533,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     const me = myself();
     const title = me ? [...author(me), el('span', { className: 'time' }, d.quote ? 'Quote draft' : 'Draft')] : [el('span', { className: 'tag' }, 'Draft')];
     const quoted = d.quote && nodes.get(n.parent);
-    const box = el('div', { className: 'box' }, input, pics, quoted && quoteCard(quoted), note, el('div', { className: 'row' }, more, discard, all, go));
+    const box = el('div', { className: 'box' }, input, pics, quoted && quoteCard(quoted, n), note, el('div', { className: 'row' }, more, discard, all, go));
     box.input = input;
     n.box = box;
     n.buttons = () => {
@@ -1444,10 +1606,11 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   function remeasure(n) { if (n.el) n.h = measure(n); refresh(); }
 
   // Only one task at a time can move X's page behind the graph. Each one returns the page to the first post.
-  let pageQueue = Promise.resolve(), replyWaits = false;
+  let working = 0, pageQueue = Promise.resolve(), replyWaits = false;
   const until = async (test, ms) => { const end = Date.now() + ms; let v; while (!(v = test()) && Date.now() < end) await sleep(20); return v; };
   function withPage(task) {
     const result = pageQueue.then(async () => {
+      working++;
       const home = location.href, scroll = scrollY, focus = shadow.activeElement;
       const entry = window.navigation?.currentEntry?.key;
       const atHome = () => location.href === home && (!entry || window.navigation.currentEntry.key === entry);
@@ -1464,7 +1627,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
         }
         await sleep(300);
         scrollTo(0, scroll);
-        stayUntil = Date.now() + 5000;
+        stayUntil = Date.now() + 5000; working--;
         if (!closed && !shadow.activeElement) (focus?.isConnected && !focus.disabled ? focus : pane).focus({ preventScroll: true });
       }
     });
@@ -1719,7 +1882,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   }
   // Writes only to a card that has moved.
   const setPlace = n => { const t = `translate(${n.x}px, ${n.y}px)`; if (n.placed !== t) n.el.style.transform = n.placed = t; };
-  const measure = n => { n.el.style.contentVisibility = ''; n.out = undefined; recheck = true; return n.el.offsetHeight; }; // A card outside the view has no layout of its own.
+  const measure = n => { if (n.el.hidden) return n.h; n.el.style.contentVisibility = ''; n.out = undefined; recheck = true; return n.el.offsetHeight; }; // A card outside the view has no layout of its own.
   function refresh(keep) {
     clearTimeout(soon); soon = 0;
     endGlide?.();
@@ -1727,7 +1890,11 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     if (!rootId || closed) return;
     attachDrafts();
     link();
-    const root = nodes.get(rootId);
+    const root = nodes.get(rootId), children = new Map(); whole = [root];
+    for (let i = 0; i < whole.length; i++) whole.push(...whole[i].children);
+    const stay = new Set(whole); // The layout sees only the posts that stay. The loader needs all of them, so their lists come back below.
+    if (filtering() && !fade) for (let i = whole.length - 1; i > 0; i--) { const n = whole[i]; if (!(n.draft || n.mine || (isPost(n) && fits(n)) || n.children.some(c => stay.has(c)))) stay.delete(n); }
+    for (const n of nodes.values()) { n.off = !stay.has(n); if (n.el) n.el.hidden = n.off; if (n.children.some(c => !stay.has(c))) { children.set(n, n.children); n.children = n.children.filter(c => stay.has(c)); } }
     const anchor = keep?.el ? keep : anchorNode(), ax = anchor?.x, ay = anchor?.y;
     const fresh = [];
     const visit = [root];
@@ -1756,13 +1923,14 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     for (const n of [...live].reverse()) depth.set(n, 1 + Math.max(0, ...n.children.map(c => c.draft ? 0 : depth.get(c) || 0))); // A draft does not change the order.
     for (const n of live) n.children.sort((a, b) => !!a.quote - !!b.quote || depth.get(b) - depth.get(a));
     place(root);
+    for (const [n, all] of children) n.children = [...n.children, ...all.filter(c => c.off)];
     shown = [...live];
     if (!camera.set) { camera.s = 1; camera.x = view.clientWidth / 2 - root.x - W / 2; camera.y = 30; camera.set = true; }
     else if (anchor && live.has(anchor)) { camera.x -= (anchor.x - ax) * camera.s; camera.y -= (anchor.y - ay) * camera.s; }
     for (const n of live) setPlace(n);
     recheck = true;
     paintCamera();
-    drawEdges(); paintMarks(); paintKinds(); paintNotes(); paintQuotes(); if (search.value) runSearch(null); applyCamera();
+    paintKinds(); drawEdges(); paintMarks(); paintNotes(); paintQuotes(); paintNew(); if (search.value) runSearch(null); applyCamera();
   }
 
   // Spreads many single replies in arcs below their post. One row of 50 replies would be 15,000px wide.
@@ -1867,9 +2035,9 @@ else placeFan(u, top);
   const curve = (x1, y1, x2, y2) => { const m = (y1 + y2) / 2; return `M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}`; };
   const edge = (n, c) => c.y < n.y ? curve(n.x + W / 2, n.y, c.x + W / 2, c.y + c.h) : curve(n.x + W / 2, n.y + n.h, c.x + W / 2, c.y);
   function drawEdges() {
-    let d = '', q = '';
-    for (const n of shown) for (const c of n.children) if (!c.el) continue; else if (c.quote) q += edge(n, c); else d += edge(n, c);
-    allEdges.setAttribute('d', d); quoteEdges.setAttribute('d', q);
+    let d = '', q = '', f = ''; const some = filtering();
+    for (const n of shown) for (const c of n.children) if (!c.el || c.off) continue; else if (some && isPost(c) && !fits(c)) f += edge(n, c); else if (c.quote) q += edge(n, c); else d += edge(n, c);
+    allEdges.setAttribute('d', d); fadedEdges.setAttribute('d', f); quoteEdges.setAttribute('d', q);
     drawPath();
   }
   function drawPath() {
@@ -1949,7 +2117,7 @@ else placeFan(u, top);
     nodes.get(selected)?.el?.classList.remove('on');
     selected = lineEnd = id;
     const n = nodes.get(id);
-    n?.el?.classList.add('on');
+    n?.el?.classList.add('on'); if (n?.fresh) { n.fresh = false; paintNew(); }
     const next = findLine();
     if (n?.el && shown.includes(n) && (next.size !== line.size || [...next].some(x => !line.has(x)))) {
       const old = places();
@@ -1961,40 +2129,48 @@ else placeFan(u, top);
     if (n && move) center(n);
   }
 
+  // The new replies: the word New and a green border on each card, and a button that dims all other posts. While it is on, a reply that the user selects stays bright.
+  let newOnly = null;
+  function paintNew() {
+    const list = whole.filter(n => n.fresh), count = newOnly ? newOnly.size : list.length;
+    for (const n of shown) n.el?.classList.toggle('fresh', !!n.fresh);
+    if (newOnly) for (const n of list) if (!newOnly.has(n)) { newOnly.add(n); n.el?.classList.add('match'); }
+    newBtn.hidden = seenBtn.hidden = !count; newBtn.textContent = `${newOnly ? newOnly.size : count} new`; newBtn.classList.toggle('on', !!newOnly); newBtn.setAttribute('aria-pressed', !!newOnly);
+  }
+  function showNew(on) {
+    newOnly = on ? new Set(whole.filter(n => n.fresh)) : null; refilter();
+  }
+  function goTo(n) { const s = Math.max(camera.s, 0.8); if (home) home.from = null; select(n.id, false); flyTo({ s, x: view.clientWidth / 2 - (n.x + W / 2) * s, y: view.clientHeight / 2 - (n.y + Math.min(n.h, 300) / 2) * s }); }
+
   let hits = [], hitAt = -1;
   function runSearch(e) {
-    const q = search.value.trim().toLowerCase();
-    const current = hits[hitAt];
-    hits = q ? shown.filter(n => isPost(n) && `${n.name} @${n.handle} ${n.text}`.toLowerCase().includes(q)).sort((a, b) => a.y - b.y || a.x - b.x) : [];
-    for (const n of shown) n.el.classList.toggle('hit', hits.includes(n));
+    const current = hits[hitAt]; query = search.value.trim().toLowerCase();
+    hits = query ? whole.filter(n => isPost(n) && fits(n)) : [];
+    const found = new Set(hits); for (const n of whole) n.el?.classList.toggle('hit', found.has(n));
     hitAt = e ? -1 : hits.indexOf(current);
-    hitEl.hidden = !q; hitEl.textContent = `${hits.length} found`;
-    world.classList.toggle('seek', hits.length > 0);
-    clearTimeout(seek); if (e) seek = setTimeout(showHits, 220);
+    hitEl.hidden = !query; emptyBtn.hidden = !search.value; hitEl.textContent = `${hits.length} found`;
+    clearTimeout(seek); if (e) seek = setTimeout(() => { if (!closed) refilter(true); }, 220);
   }
-  // Moves the view so that all results show. When the search is empty again, the view goes back.
-  let seek = 0, beforeSeek = null;
-  function showHits() {
-    if (closed) return;
-    if (!search.value.trim()) { if (beforeSeek) flyTo(beforeSeek); beforeSeek = null; return; }
-    if (!hits.length) return;
-    const l = Math.min(...hits.map(n => n.x)), r = Math.max(...hits.map(n => n.x + W)), t = Math.min(...hits.map(n => n.y)), b = Math.max(...hits.map(n => n.y + n.h)), v = viewBox(0);
-    if (camera.s >= 0.4 && l >= v.l && r <= v.r && t >= v.t && b <= v.b) return;
-    beforeSeek ||= { ...camera };
-    const s = Math.max(0.03, Math.min(1, (view.clientWidth - 80) / (r - l), (view.clientHeight - 80) / (b - t))); flyTo({ s, x: (view.clientWidth - (l + r) * s) / 2, y: (view.clientHeight - (t + b) * s) / 2 });
+  let seek = 0;
+  // Moves the view so that these posts show, unless they do already.
+  function showAll(list) {
+    const l = Math.min(...list.map(n => n.x)), r = Math.max(...list.map(n => n.x + W)), t = Math.min(...list.map(n => n.y)), b = Math.max(...list.map(n => n.y + n.h)), v = viewBox(0);
+    if (camera.s >= 0.4 && l >= v.l && r <= v.r && t >= v.t && b <= v.b) return false;
+    const s = Math.max(0.03, Math.min(1, (view.clientWidth - 80) / (r - l), (view.clientHeight - 80) / (b - t))); flyTo({ s, x: (view.clientWidth - (l + r) * s) / 2, y: (view.clientHeight - (t + b) * s) / 2 }); return true;
   }
   // Moves the camera in a short, smooth way. A scroll or a press stops it.
-  let flight = 0;
+  let flight = 0, aim = null; // `aim` is where it goes, until it is there.
   function flyTo(to) {
-    cancelAnimationFrame(flight); endGlide?.(); const a = { ...camera }, w = view.clientWidth / 2, h = view.clientHeight / 2, mid = c => [(w - c.x) / c.s, (h - c.y) / c.s], [ax, ay] = mid(a), [bx, by] = mid(to), t0 = performance.now();
-    const move = () => { const k = calm ? 1 : Math.min(1, (performance.now() - t0) / 320), e = k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2; camera.s = a.s * (to.s / a.s) ** e; camera.x = w - (ax + (bx - ax) * e) * camera.s; camera.y = h - (ay + (by - ay) * e) * camera.s; applyCamera(); if (k < 1 && !closed) flight = requestAnimationFrame(move); };
+    cancelAnimationFrame(flight); aim = to; endGlide?.(); const a = { ...camera }, w = view.clientWidth / 2, h = view.clientHeight / 2, mid = c => [(w - c.x) / c.s, (h - c.y) / c.s], [ax, ay] = mid(a), [bx, by] = mid(to), t0 = performance.now();
+    const move = () => { const k = calm ? 1 : Math.min(1, (performance.now() - t0) / 320), e = k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2; camera.s = a.s * (to.s / a.s) ** e; camera.x = w - (ax + (bx - ax) * e) * camera.s; camera.y = h - (ay + (by - ay) * e) * camera.s; applyCamera(); if (k < 1 && !closed) flight = requestAnimationFrame(move); else aim = null; };
     move();
   }
   function nextHit(d) {
     if (!hits.length) return;
+    const now = hits[hitAt]; hits.sort((a, b) => a.y - b.y || a.x - b.x); hitAt = now ? hits.indexOf(now) : -1; // From the top to the bottom.
     hitAt = (hitAt + d + hits.length) % hits.length;
     hitEl.textContent = `${hitAt + 1} of ${hits.length}`;
-    const n = hits[hitAt], s = Math.max(camera.s, 0.8); beforeSeek = null; select(n.id, false); flyTo({ s, x: view.clientWidth / 2 - (n.x + W / 2) * s, y: view.clientHeight / 2 - (n.y + Math.min(n.h, 300) / 2) * s });
+    goTo(hits[hitAt]);
   }
 
   // Shift and a drag draws a box, and each post that it touches joins the selection.
@@ -2038,7 +2214,7 @@ else placeFan(u, top);
     if (space || !e.target.closest('a')) e.preventDefault();
   });
   back.addEventListener('pointerdown', e => { if (jot && !e.composedPath().includes(jot.box)) closeJot(); }, true);
-  back.addEventListener('pointerdown', e => { if (menu && !e.composedPath().includes(menu) && !e.target.closest('.repost') && !e.composedPath().includes(copyBtn) && !e.composedPath().includes(peopleBtn)) closeMenu(); }, true);
+  back.addEventListener('pointerdown', e => { if (menu && !e.composedPath().includes(menu) && !e.target.closest('.repost,.share,.foot .quote') && !e.composedPath().includes(copyBtn) && !e.composedPath().includes(peopleBtn) && !e.composedPath().includes(filterBtn)) closeMenu(); }, true);
   // With a selection, a right click anywhere in the graph opens its menu. Without one, the browser's own menu opens.
   view.addEventListener('contextmenu', e => { if (!pickedPosts().length || e.target.closest('.box')) return; e.preventDefault(); openPickedMenu(e); });
   view.addEventListener('dragstart', e => e.preventDefault());
@@ -2074,7 +2250,7 @@ else placeFan(u, top);
   });
   // A drag that ends on a link must not open the link.
   view.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
-  for (const type of ['pointerdown', 'wheel']) view.addEventListener(type, () => cancelAnimationFrame(flight), { capture: true, passive: true });
+  for (const type of ['pointerdown', 'wheel']) view.addEventListener(type, () => { cancelAnimationFrame(flight); aim = null; }, { capture: true, passive: true });
   back.addEventListener('wheel', e => {
     e.preventDefault();
     if (!e.composedPath().includes(view)) return;
@@ -2115,7 +2291,11 @@ else placeFan(u, top);
     if (e.key === 'Escape' && marquee) { endMarquee(true); moved = true; pointers.clear(); view.classList.remove('drag'); return; }
     if (e.key === 'Escape' && jot) { closeJot(); pane.focus({ preventScroll: true }); }
     else if (e.key === 'Escape' && menu) { closeMenu(); pane.focus({ preventScroll: true }); }
-    else if (e.key === 'Escape') { if (typing && e.composedPath()[0] === search && search.value) { search.value = ''; runSearch(null); } else if (picked.size) clearPicked(); else if (byHandle) showAuthor(null); else if (only || people) { only = people = null; paintKinds(); } else close(); }
+    else if (e.key === 'Escape') { // Escape takes away the newest filter, and a fast second one all of them. It never closes the graph.
+      const fast = performance.now() - lastEscape < 350; lastEscape = 0;
+      if (picked.size) clearPicked(); else if (byHandle) showAuthor(null);
+      else if (search.value || order.length) { lastEscape = performance.now(); clearFilters(fast ? Object.keys(CLEAR) : typing && search.value || !order.length ? ['search'] : order.slice(-1)); }
+    }
     else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const pan = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
       if (pan) { camera.x += pan[0]; camera.y += pan[1]; applyCamera(); e.preventDefault(); }
@@ -2138,9 +2318,18 @@ else placeFan(u, top);
     window.removeEventListener('blur', onBlur); window.removeEventListener('keydown', onZoomKey, true); setTimeout(() => window.navigation?.removeEventListener('navigate', onNavigate), 5000); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
     document.documentElement.style.overflow = pageOverflow;
     host.remove(); delete window.__tweetGraph;
+    pageQueue.then(() => { if (!window.__tweetGraph && history.state?.tweetGraph) history.back(); });
+  }
+  // The graph has its own entry in the history of the tab: the browser's Back closes it, and Forward opens it again.
+  // The entry has the address of the page, so X shows nothing else. While the graph works with X's page, the entries are not for this.
+  function onHistory() {
+    if (working || sending) return;
+    if (history.state?.tweetGraph) return;
+    if (preview) { preview.end(); history.forward(); } else close();
   }
 
-  window.__tweetGraph = { close, select, more: run, state: () => ({ status, running, finished, paused, posts: rootId ? count() : 0, rootId, cards: shown.map(n => ({ id: n.id, parent: n.parent, x: n.x, y: n.y, h: n.h, missing: !!n.missing })) }) };
+  if (!window.__tweetGraphHistory) window.addEventListener('popstate', window.__tweetGraphHistory = () => { if (window.__tweetGraph) window.__tweetGraph.onHistory(); else if (history.state?.tweetGraph) openGraph(); });
+  window.__tweetGraph = { close, select, onHistory, more: run, state: () => ({ status, running, finished, paused, posts: rootId ? count() : 0, rootId, cards: shown.map(n => ({ id: n.id, parent: n.parent, x: n.x, y: n.y, h: n.h, missing: !!n.missing })) }) };
   document.documentElement.style.overflow = 'hidden';
   document.body.append(host);
   pane.focus({ preventScroll: true });
@@ -2148,5 +2337,5 @@ else placeFan(u, top);
   const open = location.pathname.match(/\/status(?:es)?\/(\d+)/);
   template = savedTemplate();
   if (!open) showMessage('Open a post on X first, then click the bookmarklet.');
-  else { startId = open[1]; run(); }
+  else { if (!history.state?.tweetGraph) history.pushState({ ...history.state, tweetGraph: true }, '', location.href); startId = open[1]; run(); }
 })();
