@@ -858,7 +858,7 @@ void main() {
 .bar .count { margin-left: auto; min-width: 0; display: flex; } .bar .count[data-tip]:hover::after { left: auto; right: 0; width: 270px; padding: 4px 8px; white-space: normal; }
 .status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
 .news { position: absolute; left: 16px; bottom: 16px; z-index: 4; width: 320px; max-width: calc(100% - 32px); padding: 10px 12px; background: var(--card); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 6px 24px rgb(0 0 0 / .3); overflow-wrap: anywhere; }
-/*NOT FIREFOX*/.made { position: absolute; right: 8px; bottom: 5px; font-size: 11px; color: var(--dim); opacity: .6; pointer-events: none; }/*END*/
+.made { position: absolute; right: 8px; bottom: 5px; font-size: 11px; color: var(--dim); opacity: .6; pointer-events: none; }
 .news b { display: block; margin: 0 26px 3px 0; } .news .row { display: flex; flex-direction: row-reverse; gap: 6px; margin-top: 8px; }
 .news .pic { display: block; width: 100%; height: auto; margin: 6px 0; padding: 0; border: none; } .news .pic img { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 4px; }
 .news .go, .why .go { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px; background: var(--go); color: #fff; font-weight: 600; } .news .go:hover { background: color-mix(in srgb, var(--go) 85%, #000); text-decoration: none; }
@@ -1042,7 +1042,7 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
   const filterBtn = el('button', { 'aria-label': 'Filters', 'data-tip': 'Filter by likes, time and threads', 'aria-haspopup': 'dialog', onclick: () => { const again = menu?.classList.contains('filters'); closeMenu(); if (!again && rootId) openFilters(); } }, icon('sliders'));
   const copyBtn = tipped(ib('copy', 'Copy the posts as text', () => openCopy()));
   const world = el('div', { className: 'world' }, edges);
-  const view = el('div', { className: 'view' }, /*NOT FIREFOX*/el('div', { className: 'made' }, `v${BUILD} · build ${MADE}`), /*END*/world); // The label stands behind the cards.
+  const view = el('div', { className: 'view' }, el('div', { className: 'made' }, `v${BUILD} · build ${MADE}`), world); // The label stands behind the cards.
   const newBtn = el('button', { className: 'fresh', hidden: true, onclick: () => showNew(!newOnly) }, 'new'), seenBtn = tipped(ib('check', 'Mark all as seen', () => { for (const n of nodes.values()) n.fresh = false; showNew(false); })); newBtn.setAttribute('data-tip', 'Replies since you last opened this thread');
   const pane = el('div', { className: 'pane', tabIndex: -1, role: 'dialog', 'aria-label': 'Thread graph' },
     el('div', { className: 'bar' }, backBtn, find, filterBtn, peopleBtn, kindsBtn, newBtn, seenBtn, clearBtn, byBtn, pickBtn, countEl, moreBtn,
