@@ -119,6 +119,26 @@
     return (files.filter(v => (v.bitrate || 0) <= 2500000).pop() || files[0])?.url || '';
   }
 
+  // The preview of a link, as X shows it: its title, site and picture.
+  function readCard(card, links) {
+    const v = {}; for (const { key, value } of card?.legacy?.binding_values || []) v[key] = value.string_value || value.image_value?.url; if (!v.title || !v.card_url) return undefined;
+    return { url: v.card_url, to: links.find(l => l.url === v.card_url)?.expanded_url, title: unescapeHtml(v.title), site: v.vanity_url || v.domain || '', src: v.photo_image_full_size_small || v.player_image || v.summary_photo_image_small || v.thumbnail_image || v[Object.keys(v).find(k => /image/.test(k) && v[k])] }; // A video site has a player card.
+  }
+  // Bold and italic of long posts. X gives places in the text, which change when links go, so signs in the text keep them until the end.
+  // `marks`: [from, to, bold, italic].
+  function markRich(text, tags) {
+    const c = Array.from(text);
+    for (const { from_index: a, to_index: z, richtext_types: t = [] } of tags) if (c[a] && z > a && z <= c.length) for (const [name, on, off] of [['Bold', '\ue000', '\ue001'], ['Italic', '\ue002', '\ue003']]) if (t.includes(name)) { c[a] = on + c[a]; c[z - 1] += off; }
+    return c.join('');
+  }
+  function readRich(text) {
+    const marks = []; let out = '', bold = false, italic = false;
+    for (const part of text.split(/([\ue000-\ue003])/)) {
+      const k = '\ue000\ue001\ue002\ue003'.indexOf(part); if (part && k >= 0) { if (k < 2) bold = !k; else italic = k === 2; continue; }
+      if (part && (bold || italic)) marks.push([out.length, out.length + part.length, bold, italic]); out += part;
+    }
+    return [out, marks.length ? marks : undefined];
+  }
   // Reads a post in the format of the current X client (snake_case, `details`) or of the older one (`legacy`).
   function readPost(result, withQuote = true) {
     const t = result && (result.tweet || result);
@@ -131,18 +151,24 @@
     let text = d.full_text || '';
     const range = d.display_text_range;
     if (note?.text) text = note.text;
+    if (note?.text) text = markRich(text, note.richtext?.richtext_tags || []);
     else if (range) text = Array.from(text).slice(range[0], range[1]).join('');
     const links = (note?.entity_set?.urls || t.url_entities || old.entities?.urls || []).filter(u => u.url);
     for (const m of media) if (m.url) text = text.replace(m.url, '');
     if (!t.url_entities || media.length) text = text.replace(/\s*https:\/\/t\.co\/\w+$/, m => links.some(u => m.includes(u.url)) ? m : '');
     const quoted = withQuote && readPost((t.quoted_tweet_results || t.quoted_status_result)?.result, false);
+    const card = readCard(t.card, links), other = t.grok_translated_post_with_availability?.data; if (card && text.trim() !== card.url) text = text.trim().replace(new RegExp(`\\s*${card.url}$`), ''); // The preview has the link.
+    // The card of the quoted post says the same as its link at the end of the text.
+    const quotedId = (t.quoted_tweet_results || t.quoted_status_result?.result)?.rest_id || old.quoted_status_id_str || null; for (const l of links) if (quoted && l.expanded_url?.includes(quotedId) && text.trim().endsWith(l.url)) text = text.trim().slice(0, -l.url.length);
+    text = unescapeHtml(text.trim()); let marks;
+    [text, marks] = readRich(text);
     return {
       id: t.rest_id,
       parent: t.reply_to_results?.rest_id || old.in_reply_to_status_id_str || null,
       name: user.core?.name || user.legacy?.name || 'Unknown',
       handle: user.core?.screen_name || user.legacy?.screen_name || 'i',
       avatar: user.avatar?.image_url || user.legacy?.profile_image_url_https || '',
-      text: unescapeHtml(text.trim()), links, quoted, quotedId: (t.quoted_tweet_results || t.quoted_status_result?.result)?.rest_id || old.quoted_status_id_str || null,
+      text, marks, card, translated: other?.translation ? { text: unescapeHtml(other.translation.replace(/\s*https:\/\/t\.co\/\w+$/, '')), from: other.source_language } : undefined, links, quoted, quotedId,
       media: media.filter(m => m.media_url_https).map(m => ({ src: m.media_url_https, video: m.type !== 'photo', gif: m.type === 'animated_gif', play: bestVideo(m), w: m.original_info?.width || 16, h: m.original_info?.height || 9 })),
       time: d.created_at_ms ? +d.created_at_ms : Date.parse(old.created_at),
       likes: c.favorite_count || 0, replies: c.reply_count || 0, quotes: c.quote_count || 0, reposts: c.retweet_count || 0, bookmarks: c.bookmark_count || 0,
@@ -213,8 +239,8 @@
         const now = JSON.stringify([rootId, n.parent, n.replies, n.checked, n.searched, n.mine, n.quote, n.time, n.fresh, n.id === rootId && opened, LIVE.map(k => n[k]), n.media.map(m => m.play)]);
         if (n.savedAs === now) continue;
         n.savedAs = now;
-        const { id, parent, name, handle, avatar, text, links, quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote, fresh } = n;
-        s.put({ id, parent, name, handle, avatar, text, links: links.map(({ url, expanded_url, display_url }) => ({ url, expanded_url, display_url })), quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote, fresh, ...(id === rootId ? { opened } : {}), ...Object.fromEntries(LIVE.map(k => [k, n[k]])), root: rootId, saved });
+        const { id, parent, name, handle, avatar, text, marks, card, translated, links, quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote, fresh } = n;
+        s.put({ id, parent, name, handle, avatar, text, marks, card, translated, links: links.map(({ url, expanded_url, display_url }) => ({ url, expanded_url, display_url })), quoted, quotedId, media, time, likes, replies, checked, searched, mine, quote, fresh, ...(id === rootId ? { opened } : {}), ...Object.fromEntries(LIVE.map(k => [k, n[k]])), root: rootId, saved });
       }
       s.index('saved').openKeyCursor(IDBKeyRange.upperBound(saved - KEEP_DAYS * 864e5)).onsuccess = e => { const c = e.target.result; if (c) { s.delete(c.primaryKey); c.continue(); } };
     } catch { /* the graph continues without saved posts */ }
@@ -254,6 +280,8 @@
       const old = nodes.get(p.id);
       if (old && !old.missing) {
         for (const k of LIVE) old[k] = p[k];
+// A post that an earlier version saved, or that X has translated since then: its card is made again.
+        const more = ['marks', 'card', 'translated'].filter(k => p[k] && !old[k]); if (more.length) { for (const k of ['text', ...more]) old[k] = p[k]; old.kind = null; if (old.el) { noInk(old); old.el.remove(); old.el = null; } }
         if (p.media.length === old.media.length) { old.media.forEach((m, i) => Object.assign(m, p.media[i])); old.drawMedia?.(); }
         continue;
       }
@@ -298,7 +326,7 @@
   // The author of this tool announces new versions as replies below one post on X. Only replies by the account that wrote that post count.
   // "Thread Graph 12: text" announces version 12, and "Thread Graph: text" is a message. The graph shows the text and a link, and never runs anything from a post.
   // The browser remembers the ID of each reply that the user has hidden, so each one shows until then, and never again.
-  const BUILD = 16, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
+  const BUILD = 17, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
   const answerTo = id => `https://x.com/intent/post?in_reply_to=${id}`;
   let newsAt = 0, newsList = [];
   const kept = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(`tweet-graph-${k}`)); localStorage.setItem(`tweet-graph-${k}`, JSON.stringify(v)); } catch { /* storage is blocked */ } return null; };
@@ -514,14 +542,15 @@
   // ---------- Kinds ----------
   // A small neural net reads each post: what it does (an icon) and how it sounds (a color). build.mjs puts it here.
   const handNet = null, KINDS = [], FEELINGS = []; /*NET*/
-  const DOES = { question: 'help', claim: 'claim', argument: 'scale', pushback: 'hand', advice: 'bulb', story: 'book', joke: 'laugh', reaction: 'smile', link: 'link' }, SOUNDS = ['warm', 'amused', 'hopeful', 'critical', 'angry', 'sarcastic', 'worried', 'sad', 'mixed'];
-  const FACE = { critical: 'frown', sad: 'frown', worried: 'frown', angry: 'angry', sarcastic: 'meh', mixed: 'meh' }, signOf = k => k.does === 'reaction' ? k.sounds ? FACE[k.sounds] || 'smile' : 'meh' : DOES[k.does || 'link'];
-  let kindsOn = true, tint = false, only = null; // `tint` colors the whole card.
+  // What a post does: its move in the conversation.
+  const DOES = { asks: 'help', informs: 'info', argues: 'scale', objects: 'hand', urges: 'claim', tells: 'book', plays: 'laugh', praises: 'up', criticizes: 'down', connects: 'shake', link: 'link' }, SOUNDS = ['warm', 'amused', 'hopeful', 'critical', 'angry', 'sarcastic', 'worried', 'sad', 'mixed'];
+  const signOf = k => DOES[k.does || k.maybe || (k.link && 'link')] || 'dashed'; // A post without a clear move has an icon too: it opens the panel.
+  let kindsOn = true, tint = 'water', bold = 40, only = null; // `tint`: the look of the colors on the cards: ink (splotches), water or blend.
   // `only` is the set of kinds and feelings that the user chose in the legend. A post fits with one of the kinds and one of the feelings.
-  try { kindsOn = localStorage.getItem('tweet-graph-kinds') !== 'off'; tint = localStorage.getItem('tweet-graph-tint') === 'on'; } catch { /* storage is blocked */ }
+  try { kindsOn = localStorage.getItem('tweet-graph-kinds') !== 'off'; tint = { on: 'ink', ink: 'ink', blend: 'blend', off: false }[localStorage.getItem('tweet-graph-tint')] ?? 'water'; bold = +localStorage.getItem('tweet-graph-bold') || bold; } catch { /* storage is blocked */ }
   // A link is not a kind from the net: a pattern finds it, and the post keeps its other kind too. The net has a limit for each kind. On threads that it had not seen, 78% of the icons and 70% of the colors were right with these limits.
-  const MEANS = { question: 'It wants an answer.', claim: 'It states a fact or news.', argument: 'It reasons about how things are or should be.', pushback: 'It disagrees, doubts or corrects.', advice: 'It tells someone what to do.', story: 'It tells what happened.', joke: 'It wants to be funny.', reaction: 'It shows a feeling, and little else.', link: 'It points to a page or a post.' };
-  let labels = {}; try { labels = JSON.parse(localStorage.getItem('tweet-graph-labels') || '{}'); } catch { /* storage is blocked */ } // Corrections by the user: post ID -> [kind, feeling].
+  const MEANS = { asks: 'It wants an answer.', informs: 'It gives facts, news or a source.', argues: 'It gives a view with a reason.', objects: 'It doubts or corrects what somebody said.', urges: 'It wants somebody to do something.', tells: 'It tells about the life of the writer.', plays: 'It jokes or plays along.', praises: 'It judges something as good.', criticizes: 'It judges something as bad.', connects: 'It cares for the bond: thanks, wishes, sympathy.', link: 'It points to a page or a post.' };
+  let labels = {}; try { labels = JSON.parse(localStorage.getItem('tweet-graph-labels') || '{}'); for (const l of Object.values(labels)) l[0] = { question: 'asks', claim: 'informs', argument: 'argues', pushback: 'objects', advice: 'urges', story: 'tells', joke: 'plays' }[l[0]] || l[0]; } catch { /* storage is blocked */ } // Corrections by the user: post ID -> [kind, feeling].
   // The words that push an answer up: without them, its share falls.
   function because(text, group, at) {
     const all = text.split(/(\s+)/), full = handNet(text)[group][at];
@@ -529,7 +558,7 @@
   }
   function openLabel(n, button) {
     closeMenu();
-    const linked = !n.draft && kindOf(n).link, said = wordsOf(n), r = handNet(said), cap = t => t[0].toUpperCase() + t.slice(1), now = labels[n.id] || [r.known ? r.act : 'remark', r.felt ? r.tone : 'neutral'], pick = [...now];
+    const linked = !n.draft && kindOf(n).link, said = wordsOf(n), r = handNet(said), cap = t => t[0].toUpperCase() + t.slice(1), maybe = guess(r).maybe, now = labels[n.id] || [r.known || maybe ? r.act : '', r.felt ? r.tone : 'neutral'], pick = [...now];
     const why = (name, group, at) => { const w = because(said, group, at); return el('div', {}, w.length ? `“${cap(name)}” because of: ${w.join(', ')}` : `“${cap(name)}” because of the post as a whole.`); };
     const chips = (list, k) => el('div', { className: 'chips' }, ...list.map(x => el('button', { className: x === pick[k] ? 'on' : '', 'aria-pressed': x === pick[k], onclick: e => {
       pick[k] = x; for (const b of e.target.parentNode.children) { b.classList.toggle('on', b === e.target); b.setAttribute('aria-pressed', b === e.target); }
@@ -538,22 +567,130 @@
       send.href = `${answerTo(REPORT_POST)}&text=${encodeURIComponent(`Label report ${BUILD}: I read this post as ${pick.join(', ')}. The net read it as ${r.act}, ${r.tone}.\n${postUrl(n)}`)}`;
     } }, x)));
     const undo = el('button', { hidden: !labels[n.id], onclick: () => { delete labels[n.id]; try { localStorage.setItem('tweet-graph-labels', JSON.stringify(labels)); } catch { /* storage is blocked */ } n.kind = null; paintKinds(); closeMenu(); } }, 'Undo'), send = away('', { className: 'go', hidden: true }, 'Report on X');
-    menu = el('div', { className: 'menu why', role: 'dialog', 'aria-label': 'About this label' }, el('b', {}, labels[n.id] ? 'Your label' : [r.known || !linked ? cap(now[0]) : 'Link', now[1] !== 'neutral' && now[1]].filter(Boolean).join(' · ')), !labels[n.id] && el('div', {}, MEANS[r.known || !linked ? r.act : 'link'] || ''),
-      !labels[n.id] && r.known && why(r.act, 'does', KINDS.indexOf(r.act)), !labels[n.id] && r.felt && why(r.tone, 'sounds', FEELINGS.indexOf(r.tone)), !labels[n.id] && r.second && el('div', {}, `It could also be: ${r.second}.`),
+    menu = el('div', { className: 'menu why', role: 'dialog', 'aria-label': 'About this label' }, el('b', {}, labels[n.id] ? 'Your label' : [now[0] ? maybe ? `Maybe ${now[0]}` : cap(now[0]) : linked ? 'Link' : 'Not sure', now[1] !== 'neutral' && now[1]].filter(Boolean).join(' · ')), !labels[n.id] && el('div', {}, MEANS[now[0] || (linked && 'link')] || ''), radar(blendOf(FEELINGS, r.sounds)),
+      !labels[n.id] && now[0] && why(r.act, 'does', KINDS.indexOf(r.act)), !labels[n.id] && r.felt && why(r.tone, 'sounds', FEELINGS.indexOf(r.tone)), !labels[n.id] && r.second && el('div', {}, `It could also be: ${r.second}.`),
       ...(n.draft ? [el('p', {}, 'This is how your draft reads to the net. The label is not posted.')] : [el('p', {}, 'Wrong? Choose what fits.'), chips(KINDS.filter(k => k !== 'link'), 0), chips(FEELINGS, 1), el('div', { className: 'row' }, undo, send)]));
     pane.append(menu); const p = pane.getBoundingClientRect(), b = button.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(b.right - p.left + 8, p.width - menu.offsetWidth - 8))}px`; menu.style.top = `${Math.max(view.offsetTop + 8, Math.min(b.top - p.top - 8, p.height - menu.offsetHeight - 8))}px`;
   }
+  const plainFont = t => letters(t).replace(/[\u0336\u0332]/g, ''); // Letters in another font, as normal letters.
   // The net reads only the writer's own words, not the lines that quote somebody.
-  const wordsOf = n => { const t = n.draft ? n.draft.text : n.text; return t.replace(/^>.*$/gm, '').trim() || t; };
+  const wordsOf = n => { const t = n.draft ? n.draft.text : n.translated?.text || n.text; // The net knows little but English.
+    const own = t.replace(/^>.*$/gm, '').trim() || t; return plainFont(n.draft ? plainText(readMarkdown(own)) : own); };
   // A link in the text, but not the one that X adds for a quoted post.
-  const hasLink = n => (n.text.match(/https?:\/\/\S+/g) || []).some(u => { const to = n.links.find(l => u.startsWith(l.url))?.expanded_url || ''; return !(n.quotedId && to.includes(n.quotedId)); });
+  const hasLink = n => !!n.card || (n.text.match(/https?:\/\/\S+/g) || []).some(u => { const to = n.links.find(l => u.startsWith(l.url))?.expanded_url || ''; return !(n.quotedId && to.includes(n.quotedId)); });
+  // `maybe`: a fair guess of the net that it is not sure of. On posts that it had not seen, about half of these are right.
+  const guess = r => ({ does: r.known ? r.act : null, maybe: !r.known && r.actSure >= 0.3 ? r.act : null, sounds: r.felt ? r.tone : null });
+  // The feelings that the card shows. The legend counts and finds the same ones.
+  const feelsOf = k => k ? [...new Set([...calmer(k.blend || []).flatMap((x, i) => x >= 0.02 ? [FEEL[i][0]] : []), k.sounds])].filter(Boolean) : [];
   function kindOf(n) {
     if (n.kind && n.kind.text === n.text) return n.kind;
     n.kind = { text: n.text, does: null, sounds: null, link: hasLink(n) }; const mine = labels[n.id];
-    if (mine) { Object.assign(n.kind, { does: mine[0] !== 'link' && DOES[mine[0]] ? mine[0] : null, sounds: SOUNDS.includes(mine[1]) ? mine[1] : null, mine: true }); return n.kind; }
-    if (handNet && n.text.trim()) { const r = handNet(wordsOf(n)); if (r.known) { n.kind.does = r.act; n.kind.second = r.second; } if (r.felt) n.kind.sounds = r.tone; }
+    if (mine) { Object.assign(n.kind, { does: mine[0] !== 'link' && DOES[mine[0]] ? mine[0] : null, sounds: SOUNDS.includes(mine[1]) ? mine[1] : null, mine: true }); n.kind.blend = FEEL.map(f => +(f[0] === mine[1]) * 0.7); return n.kind; }
+    if (handNet && n.text.trim()) { const r = handNet(wordsOf(n)); Object.assign(n.kind, guess(r)); if (r.known) n.kind.second = r.second; n.kind.votes = r.vote; n.kind.blend = blendOf(FEELINGS, r.sounds).map(x => r.felt ? x : x * 0.4); } // Weak color when the net is not sure of a feeling: angry words can also stand in a calm text.
     return n.kind;
+  }
+
+  /*INK*/
+  // Color on a card. Each feeling has five drops: a large one at its place in the wheel (warm comes from the top, sad from the bottom), a smaller one and three splashes, with small differences for each post (`seed`).
+  // Their size follows the part of the feeling. Only the feelings that count show: at most three. The graphics card draws it, so it is fast.
+  // The order goes around a wheel, so that each color lies between its neighbors in the rainbow. Feelings next to each other are alike, and opposite ones differ. Colors for light and dark mode.
+  const FEEL = [['warm', '#f07a00', '#e07b10'], ['amused', '#c99a00', '#b89400'], ['hopeful', '#12a150', '#1fa85a'], ['worried', '#00707f', '#14808f'], ['sad', '#4a6cf0', '#5b7cf5'], ['sarcastic', '#8b46e8', '#8f52f0'], ['critical', '#ec6fc0', '#e97cc4'], ['angry', '#e02a2a', '#d93636']];
+  const rgbOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255), DROPS = 5;
+  function dropsOf(seed) {
+    let s = Number(BigInt(seed) % 2147483646n) + 1; const r = () => (s = s * 16807 % 2147483647) / 2147483647;
+    return FEEL.flatMap((_, i) => { const a = (i / FEEL.length + r() * 0.12) * 2 * Math.PI - Math.PI / 2, list = [0.5 + Math.cos(a) * 0.56, 0.5 + Math.sin(a) * 0.56, 1]; for (let k = 1; k < DROPS; k++) { const b = a + (r() - 0.5) * 1.9, d = 0.2 + r() * 0.42; list.push(0.5 + Math.cos(b) * d, 0.5 + Math.sin(b) * d, k < 2 ? 0.5 : 0.1 + r() * 0.14); } return list; });
+  }
+  // For a longer post: the large drop of a feeling goes to the word that adds most to it, and the next two to the words after that. They are smaller than on a short post, so that the place says something. `part`: how much of the card the places of the wheel use, so that they stay when the card grows. `spots`: for each feeling, up to three places on the card, from 0 to 1.
+  const dropsAt = (drops, spots, part = 1) => drops.map((x, k) => { if (k % 3 === 1) x *= part; if (!spots) return x; const i = Math.floor(k / 3 / DROPS), j = Math.floor(k / 3) % DROPS, at = spots[i]?.[j]; return k % 3 > 1 ? j < 3 ? [0.66, 0.44, 0.3][j] : x : at ? at[k % 3] : x; });
+  let painter;
+  function makePainter() {
+    const c = document.createElement('canvas'), g = c.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true }); if (!g) return null;
+    const N = FEEL.length, p = g.createProgram(), part = (type, text) => { const s = g.createShader(type); g.shaderSource(s, `#version 300 es\n${text}`); g.compileShader(s); g.attachShader(p, s); };
+    part(g.VERTEX_SHADER, 'void main() { gl_Position = vec4(vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2. - 1., 0, 1); }');
+    part(g.FRAGMENT_SHADER, `precision highp float; uniform vec3 d[${N * DROPS}], col[${N}]; uniform float v[${N}], tall, time, soft, cover, dpr; uniform vec2 size; out vec4 o;
+float spot(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float cloud(vec2 p) { float a = 0., w = .5; for (int i = 0; i < 4; i++) { vec2 c = floor(p), f = smoothstep(0., 1., p - c); a += w * mix(mix(spot(c), spot(c + vec2(1, 0)), f.x), mix(spot(c + vec2(0, 1)), spot(c + 1.), f.x), f.y); p = p * 2.03 + 7.; w *= .5; } return a / .9375; }
+void main() {
+  if (soft > 2.) { // A gradient over the whole card: each feeling shines from its place, and there are no edges.
+    vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size; vec3 c = vec3(0); float all = 0., strong = 0.;
+    for (int i = 0; i < ${N}; i++) { vec2 z = p - d[i * ${DROPS}].xy; float w = v[i] * exp(-dot(z, z) * 2.2); c += w * col[i]; all += w; strong += v[i]; }
+    o = all == 0. ? vec4(0) : vec4(c / all, 1) * cover * min(1., strong * 1.5) * mix(.45, 1., min(1., all / strong)); return; }
+  vec2 q = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y); float s = sqrt(size.x * tall * dpr) * .62, a = 0., b = 0., sum = 0.; vec3 ca = vec3(0), cb = vec3(0), mixed = vec3(0);
+  for (int i = 0; i < ${N}; i++) { if (v[i] < .02) continue; float f = 0.; for (int k = 0; k < ${DROPS}; k++) { vec3 e = d[i * ${DROPS} + k]; float n = float(k), m = float(i); vec2 z = q - (e.xy + vec2(sin(time * 1.3 + n * 2. + m) * .012, cos(time + n * 1.7 + m) * .02)) * size; f += s * s * e.z * e.z * v[i] / (dpr * dpr + z.x * z.x + z.y * z.y); }
+    sum += f; mixed += f * col[i]; if (f > a) { b = a; cb = ca; a = f; ca = col[i]; } else if (f > b) { b = f; cb = col[i]; } }
+  if (a == 0.) { o = vec4(0); return; }
+  float r = 1. / sqrt(a), rb = 1. / sqrt(max(b, 1e-6)), w = max(length(vec2(dFdx(r), dFdy(r))), 1e-5), wb = max(length(vec2(dFdx(rb - r), dFdy(rb - r))), 1e-5); // Distances, in place of strengths, give edges of the same width everywhere.
+  if (soft > 1.) { // Watercolor: uneven edges, more pigment at the edge, and grains of the paper. The colors run into each other.
+    vec2 u = q / dpr; float n = cloud(u / 38. + d[0].x * 90.), k = cloud(u / 9.), e = r - 1. + (n - .5) * .75 + (k - .5) * .16, wet = 1. - smoothstep(-.1, .06, e), edge = smoothstep(-.3, -.03, e) * wet;
+    o = vec4(mixed / sum, 1) * min(1., wet * (.5 + .5 * n + .16 * (k - .5)) + edge * .4) * cover; return; }
+  float wide = 1. + soft * 26. * dpr; vec3 c = mix(cb, ca, b == 0. ? 1. : smoothstep(-wide, wide, (rb - r) / wb)); float ink = 1. - smoothstep(-wide, wide, (r - 1.) / w);
+  o = vec4(c, 1) * ink * cover; }`);
+    g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) { console.warn(g.getProgramInfoLog(p)); return null; }
+    g.useProgram(p); const at = n => g.getUniformLocation(p, n);
+    return (canvas, w, h, dot, values, drops, dark, { soft = 0.35, cover = dark ? 0.34 : 0.26, time = 0, tall = Math.min(260, h) } = {}) => {
+      const W = Math.max(1, Math.round(w * dot)), H = Math.max(1, Math.round(h * dot)); if (c.width < W || c.height < H) { c.width = Math.max(c.width, W); c.height = Math.max(c.height, H); }
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+      g.viewport(0, 0, W, H); g.uniform3fv(at('d'), drops); g.uniform3fv(at('col'), FEEL.flatMap(f => rgbOf(f[dark ? 2 : 1]))); g.uniform1fv(at('v'), calmer(values)); g.uniform2f(at('size'), W, H);
+      for (const [k, x] of Object.entries({ time, tall, soft, cover, dpr: dot })) g.uniform1f(at(k), x);
+      g.drawArrays(g.TRIANGLES, 0, 3); const to = canvas.getContext('2d'); to.clearRect(0, 0, W, H); to.drawImage(c, 0, c.height - H, W, H, 0, 0, W, H);
+    };
+  }
+  const paintInk = (...a) => (painter === undefined ? painter = makePainter() : painter)?.(...a);
+  // The parts of a blend from the shares of the net. "Neutral" makes all of them smaller, and "mixed" shows by itself.
+  function blendOf(names, shares) { const v = FEEL.map(f => shares[names.indexOf(f[0])] || 0), all = v.reduce((a, b) => a + b, 0) || 1, strong = 1 - (shares[names.indexOf('neutral')] || 0); return v.map(x => x / all * strong); }
+  // The feelings that show: at most three. Each has at least half of the strongest one, or 12%. So a post with a weak mix of feelings has color too, in small drops.
+  const calmer = v => { const l = [...v].sort((a, b) => b - a), least = Math.max(0.03, l[2], Math.min(0.12, l[0] / 2)); return v.map(x => x >= least ? x : 0); };
+  // The radar graph: a smooth line through the parts. The root of a part is its distance, so that small parts show.
+  function radarLine(v, mid, far) {
+    const n = v.length, p = v.map((x, i) => { const a = i / n * 2 * Math.PI - Math.PI / 2, r = 4 + (far - 4) * Math.sqrt(Math.min(1, x)); return [mid + Math.cos(a) * r, mid + Math.sin(a) * r]; }), t = 0.17, f = x => x.toFixed(1);
+    return `${p.map((a, i) => { const z = p[(i + n - 1) % n], b = p[(i + 1) % n], c = p[(i + 2) % n]; return `${i ? '' : `M${f(a[0])} ${f(a[1])}`}C${[a[0] + (b[0] - z[0]) * t, a[1] + (b[1] - z[1]) * t, b[0] - (c[0] - a[0]) * t, b[1] - (c[1] - a[1]) * t, ...b].map(f).join(' ')}`; }).join('')}Z`;
+  }
+  /*INK END*/
+  // The colors on the cards in the view ("Color the cards"): ink or watercolor. Each card has them as a background picture. A canvas in each card would be a layer of its own, and then Chrome needs much longer until the text is sharp after a zoom.
+  // The places of the words that add most to each feeling. Short posts keep the places of the wheel.
+  function spotsOf(n) {
+    const box = textOf(n), votes = n.kind.votes; if (!votes || !box || n.original || box.scrollHeight < 90) return null;
+    const text = plainFont(box.textContent).toLowerCase(), all = [], card = n.el.getBoundingClientRect(); if (text.length !== box.textContent.length) return null; let pos = 0; // Other letters have other places.
+    for (const w of votes.tokens) { const i = text.indexOf(w, pos); all.push(i < 0 || !/\p{L}|\p{Extended_Pictographic}/u.test(w) ? null : [i, i + w.length]); if (i >= 0) pos = i + w.length; }
+    return FEEL.map(([name]) => {
+      const at = KINDS.length + FEELINGS.indexOf(name), score = votes.tokens.map(() => 0); for (const x of votes.all) { const mean = x.v.slice(KINDS.length).reduce((a, b) => a + b, 0) / FEELINGS.length; for (const i of x.at) score[i] += (x.v[at] - mean) / x.at.length; }
+      return score.map((q, i) => [q, all[i]]).filter(x => x[0] > 0 && x[1]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => { const r = rangeOf(box, ...x[1])?.getBoundingClientRect(); return r && [(r.left + r.width / 2 - card.left) / card.width, (r.top + r.height / 2 - card.top) / card.height]; });
+    });
+  }
+  let inking = 0, inkOn = null; // `inkOn`: the canvas that draws one card after the other.
+  const inkSoon = () => { inking ||= requestAnimationFrame(inkCards); }, noInk = n => { if (n.ink) { URL.revokeObjectURL(n.ink); n.el.style.removeProperty('--ink'); } n.ink = n.inkKey = null; };
+  // It paints only while the view stands still, a few cards in each frame, in the size that the zoom needs. The pictures stay while their cards are near. All new pictures go on the cards at once, because each change makes the browser compute styles again.
+  let done = [];
+  const putInk = () => { for (const [n, key, b] of done) { if (closed || n.inkKey !== key) continue; const old = n.ink; n.ink = URL.createObjectURL(b); n.el.style.setProperty('--ink', `url(${n.ink}) 0 0 / 100% ${tint === 'blend' ? '100%' : 'auto'} no-repeat`); if (old) setTimeout(() => URL.revokeObjectURL(old), 500); } done = []; };
+  function inkCards() {
+    inking = 0; const on = tint && kindsOn && !!handNet, dot = camera.s < 0.35 ? 0.3 : 1, end = performance.now() + 5, many = shown.length > 200; inkOn ||= el('canvas');
+    if (gifs) return;
+    // Returns false when the time of this frame is over.
+    const paint = (n, out, w, h) => {
+      if (out && on && !(many && n.ink)) return true;
+      const v = on && !out && n.el && n.text.trim() && kindOf(n).blend; if (!v) { if (n.inkKey) noInk(n); return true; }
+      const key = `${h} ${dot} ${tint} ${bold} ${v[0]} ${v[4]} ${!!n.original}`; if (n.inkKey === key) return true; if (performance.now() > end) { inkSoon(); return false; }
+      const base = n.base = Math.min(n.base || h, h); // The color keeps its place and size when the card grows, for example when a quote opens.
+      n.inkKey = key; paintInk(inkOn, w, h, dot, v, dropsAt(n.drops ||= dropsOf(n.id || 1), spotsOf(n), base / h), pageDark, { tall: Math.min(260, base), soft: { ink: 0, water: 2, blend: 3 }[tint], cover: bold / 100 });
+      inkOn.toBlob(b => { if (b) { if (!done.length) requestAnimationFrame(putInk); done.push([n, key, b]); } }); return true;
+    };
+    for (const n of shown) if ((isPost(n) && !paint(n, n.out, W, n.h)) || (n.qv && !paint(n.qv, n.out, W - 22, n.out ? 0 : n.qv.el.offsetHeight))) return;
+  }
+  function openColors(button) {
+    const again = menu?.from === button; closeMenu(); if (again) return;
+    const save = () => { try { localStorage.setItem('tweet-graph-tint', tint || 'off'); localStorage.setItem('tweet-graph-bold', bold); } catch { /* storage is blocked */ } paintKinds(); };
+    const looks = [[false, 'None'], ['ink', 'Splotches'], ['water', 'Watercolor'], ['blend', 'Gradient']].map(([x, name]) => el('button', { 'aria-pressed': tint === x, onclick: e => { tint = x; for (const b of e.target.parentNode.children) b.setAttribute('aria-pressed', b === e.target); slide.disabled = !x; save(); } }, name));
+    const slide = el('input', { type: 'range', min: 8, max: 80, value: bold, disabled: !tint, 'aria-label': 'Boldness', oninput: () => { bold = +slide.value; save(); } });
+    menu = el('div', { className: 'menu colors', role: 'dialog', 'aria-label': 'Color the cards' }, el('div', { className: 'seg', role: 'group' }, ...looks), el('label', {}, 'Boldness', slide)); menu.from = button; pane.append(menu);
+    const p = pane.getBoundingClientRect(), b = button.getBoundingClientRect(); menu.style.right = `${p.right - b.right}px`; menu.style.top = `${b.bottom - p.top + 5}px`;
+  }
+  function radar(v) {
+    const svg = document.createElementNS(SVG, 'svg'), add = (tag, o, text) => { const e = document.createElementNS(SVG, tag); for (const k in o) e.setAttribute(k, o[k]); if (text) e.textContent = text; svg.append(e); }, fill = el('div'), line = radarLine(v, 80, 74), hue = i => FEEL[i % 8][pageDark ? 2 : 1];
+    for (const x of [0.1, 0.4, 1]) add('circle', { cx: 145, cy: 98, r: 4 + 70 * Math.sqrt(x), class: 'ring' });
+    FEEL.forEach(([name], i) => { const a = i / 8 * 2 * Math.PI - Math.PI / 2, x = Math.cos(a), y = Math.sin(a); add('path', { d: `M145 98L${145 + x * 74} ${98 + y * 74}`, class: 'ring' }); add('circle', { cx: 145 + x * 74, cy: 98 + y * 74, r: 3.5, fill: hue(i) }); add('text', { x: 145 + x * 84, y: 102 + y * 85, 'text-anchor': Math.abs(x) < 0.1 ? 'middle' : x > 0 ? 'start' : 'end' }, name[0].toUpperCase() + name.slice(1)); });
+    add('path', { d: line, class: 'rim', transform: 'translate(65 18)' }); fill.style.background = `conic-gradient(in oklab, ${[...FEEL.keys(), 8].map(i => `${hue(i)} ${i * 12.5}%`).join()})`; fill.style.clipPath = `path('${line}')`; svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', FEEL.map(([name], i) => `${name} ${Math.round(v[i] * 100)}%`).join(', '));
+    return el('div', { className: 'radar' }, fill, svg);
   }
 
   // ---------- Elements ----------
@@ -573,6 +710,7 @@
     heart: ['M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'],
     comment: ['M7.9 20A9 9 0 1 0 4 16.1L2 22Z'],
     repost: ['m2 9 3-3 3 3', 'M13 18H7a2 2 0 0 1-2-2V6', 'm22 15-3 3-3-3', 'M11 6h6a2 2 0 0 1 2 2v10'],
+    type: ['M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2', 'M9 20h6', 'M12 4v16'],
     bookmark: ['m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'],
     wait: ['M21 12a9 9 0 1 1-6.219-8.56'],
     chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
@@ -583,11 +721,14 @@
     help: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20', 'M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3', 'M12 17h.01'],
     claim: ['m3 11 18-5v12L3 14v-3z', 'M11.6 16.8a3 3 0 1 1-5.8-1.6'],
     hand: ['M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2', 'M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2', 'M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8', 'M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'],
-    bulb: ['M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5', 'M9 18h6', 'M10 22h4'],
+    dashed: ['M10.1 2.182a10 10 0 0 1 3.8 0', 'M13.9 21.818a10 10 0 0 1-3.8 0', 'M17.609 3.721a10 10 0 0 1 2.69 2.7', 'M2.182 13.9a10 10 0 0 1 0-3.8', 'M20.279 17.609a10 10 0 0 1-2.7 2.69', 'M21.818 10.1a10 10 0 0 1 0 3.8', 'M3.721 6.391a10 10 0 0 1 2.7-2.69', 'M6.391 20.279a10 10 0 0 1-2.69-2.7'],
+    info: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20', 'M12 16v-4', 'M12 8h.01'], up: ['M7 10v12', 'M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z'],
+    down: ['M17 14V2', 'M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z'],
+    shake: ['m11 17 2 2a1 1 0 1 0 3-3', 'm14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4', 'm21 3 1 11h-2', 'M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3', 'M3 4h8'],
     book: ['M12 7v14', 'M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z'],
     link: ['M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'],
     scale: ['m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z', 'm2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z', 'M7 21h10', 'M12 3v18', 'M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2'],
-    ...Object.fromEntries(Object.entries({ smile: ['M8 14s1.5 2 4 2 4-2 4-2'], frown: ['M16 16s-1.5-2-4-2-4 2-4 2'], meh: ['M8 15h8'], laugh: ['M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z'], angry: ['M16 16s-1.5-2-4-2-4 2-4 2', 'M7.5 8 10 9', 'm14 9 2.5-1'] }).map(([k, v]) => [k, ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20', ...v, ...(k === 'angry' ? ['M9 10h.01', 'M15 10h.01'] : ['M9 9h.01', 'M15 9h.01'])]])),
+    laugh: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20', 'M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z', 'M9 9h.01', 'M15 9h.01'],
     sliders: ['M21 4L14 4M10 4L3 4M21 12L12 12M8 12L3 12M21 20L16 20M12 20L3 20M14 2L14 6M8 10L8 14M16 18L16 22'],
     user: ['M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2', 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8'],
     copy: ['M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2', 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],
@@ -605,6 +746,7 @@
   // The light: a dot with a cloud around it, like a small ghost. It goes around the card in two pushes for each lap, and rests at two corners.
   // The cloud is a stack of round lines from wide to thin. At rest they all lie around the dot. In motion each line reaches back, the thin ones the farthest, so the tail has a
   // sharp tip. The light always goes on to a corner: a post with many pages of replies loads in several steps, and a new light for each step would jump.
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const LAP = 3200, LINES = 26, moves = {}, ending = new Map();
   // The movement of each line, for cards of about the same size. `around` is the length of the border in pixels.
   function lightMoves(around) {
@@ -618,6 +760,20 @@
       return { strokeDasharray: `${len}px ${100 - len}px`, strokeDashoffset: `${len - p + back}px`, strokeWidth: `${w}px` };
     }); });
   }
+  // The light runs along the line from the post above to a post whose replies start to load. Returns how long it needs, and at which part of a lap it meets the card.
+  let trip = null; // { p, n, path lines }: drawEdges() moves the lines when the cards move.
+  function travel(n) {
+    const p = nodes.get(n.parent), w = n.el.offsetWidth, h = n.el.offsetHeight; if (calm || !p?.el || p.off || n.off || n.id === rootId || camera.s < 0.22) return [0, 0];
+    trip?.end();
+    const d = edge(p, n), g = document.createElementNS(SVG, 'g'), lines = Array.from({ length: 12 }, () => { const q = document.createElementNS(SVG, 'path'); q.setAttribute('d', d); g.append(q); return q; }); g.setAttribute('class', 'comet'); edges.append(g);
+    const long = lines[0].getTotalLength(), ms = Math.max(320, Math.min(750, long * 1.4)), tail = Math.min(170, long * 0.7);
+    lines.forEach((q, i) => { const k = i / 11, dot = i === 11, len = dot ? 0.1 : tail * (1 - k); q.style.strokeWidth = `${dot ? 8 : Math.max(0.8, 16 * k ** 1.5)}px`; if (dot) q.classList.add('hot'); q.animate({ strokeDasharray: [`0.1px ${long * 3}px`, `${len}px ${long * 3}px`, `${len}px ${long * 3}px`], strokeDashoffset: ['0px', `${len - long / 2}px`, `${len - long}px`] }, { duration: ms, easing: 'cubic-bezier(.5, 0, .8, .9)', fill: 'forwards' }); });
+    const t = trip = { p, n, lines, end: () => { clearTimeout(t.timer); for (const q of lines) { for (const a of q.getAnimations()) a.cancel(); } g.remove(); if (trip === t) trip = null; } };
+    t.timer = setTimeout(t.end, ms);
+    // The line meets the middle of the upper edge, or of the lower edge for a post above its parent.
+    const all = 2 * (w + h), at = (n.y < p.y ? w + h + w / 2 : w / 2) / all * 100, places = lightMoves(all).at(-1), f = places.findIndex(x => 0.05 - parseFloat(x.strokeDashoffset) >= at);
+    return [ms, Math.max(0, f) / places.length];
+  }
   function showBusy(n, on) {
     if (!n?.el) return;
     const old = n.el.querySelector(':scope > .flare'); n.el.classList.toggle('busy', on);
@@ -629,19 +785,22 @@
       ending.set(old, end); if (ending.size > 3) ending.values().next().value(); return;
     }
     if (!on) return;
+    let wait = 0, from = 0; // The light first comes along the line, and then goes on around the card from that place.
+    [wait, from] = travel(n);
     const s = document.createElementNS(SVG, 'svg'); s.setAttribute('class', 'flare'); s.setAttribute('aria-hidden', 'true');
-    lightMoves(2 * (n.el.offsetWidth + n.el.offsetHeight)).forEach(m => { const q = document.createElementNS(SVG, 'rect'); for (const [a, b] of [['width', '100%'], ['height', '100%'], ['rx', 4], ['pathLength', 100]]) q.setAttribute(a, b); s.append(q); q.animate(m, { duration: LAP, iterations: Infinity }); });
-    s.from = performance.now(); n.el.append(s);
+    lightMoves(2 * (n.el.offsetWidth + n.el.offsetHeight)).forEach(m => { const q = document.createElementNS(SVG, 'rect'); for (const [a, b] of [['width', '100%'], ['height', '100%'], ['rx', 4], ['pathLength', 100]]) q.setAttribute(a, b); s.append(q); q.animate(m, { duration: LAP, iterations: Infinity, iterationStart: from, delay: wait }); });
+    if (wait) s.animate({ opacity: [0, 0] }, wait);
+    s.from = performance.now() + wait - from * LAP; n.el.append(s);
   }
 
   const CSS = `
 :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; }
 * { box-sizing: border-box; }
-.back { --bg: #f4f4f5; --card: #fff; --text: #18181b; --dim: #62626b; --line: #d4d4d8; --edge: #a1a1aa; --accent: #1a73c7; --mark: #fff1b8; --like: #d01865; --repost: #0b7a4b;
-  --new: #0b7a4b; --flare: #f26a00; --hot: #ffd84d; --keep: 85%; --warm: #a86200; --amused: #857000; --critical: #b5502a; --angry: #c42f2f; --sarcastic: #8543cf; --worried: #4b6584; --sad: #3f62b8; --hopeful: #1b7f47; --mixed: #b23a86;
+.back { color-scheme: light; --go: #1a66b3; --bg: #f4f4f5; --card: #fff; --text: #18181b; --dim: #62626b; --line: #d4d4d8; --edge: #a1a1aa; --accent: #4db2ff; --link: #1a66b3; --mark: #fff1b8; --like: #d01865; --repost: #0b7a4b;
+  --new: #2f7d5b; --flare: var(--accent); --hot: #fff; --warm: #a86200; --amused: #857000; --critical: #b83a8c; --angry: #c42f2f; --sarcastic: #8543cf; --worried: #00707f; --sad: #3f62b8; --hopeful: #1b7f47; --mixed: #6b6b75;
   position: absolute; inset: 0; background: rgb(0 0 0 / .45); font: 13px/1.42 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--text); }
-.back.dark { --bg: #17181c; --card: #24262b; --text: #ececf0; --dim: #a5a7b0; --line: #3d4048; --edge: #656975; --accent: #4aa3ef; --mark: #57490f; --like: #ff5c9e; --repost: #35c287;
-  --new: #3fcf82; --flare: var(--accent); --hot: #fff; --keep: 74%; --warm: #f0ae48; --amused: #e0d055; --critical: #ff9d70; --angry: #ff6b6b; --sarcastic: #bb95ff; --worried: #a3bad4; --sad: #86a8ff; --hopeful: #5acb8c; --mixed: #f08ac8; }
+.back.dark { color-scheme: dark; --bg: #17181c; --card: #24262b; --text: #ececf0; --dim: #a5a7b0; --line: #3d4048; --edge: #656975; --accent: #4aa3ef; --link: var(--accent); --mark: #57490f; --like: #ff5c9e; --repost: #35c287;
+  --new: #68b692; --flare: var(--accent); --hot: #fff; --warm: #f0ae48; --amused: #e0d055; --critical: #f08ac8; --angry: #ff6b6b; --sarcastic: #bb95ff; --worried: #55c3d1; --sad: #86a8ff; --hopeful: #5acb8c; --mixed: #b4b4bd; }
 .bar { position: relative; z-index: 6; }
 .pane { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; outline: none; }
 .bar [data-tip] { position: relative; }
@@ -655,13 +814,13 @@
 .news { position: absolute; left: 16px; bottom: 16px; z-index: 4; width: 320px; max-width: calc(100% - 32px); padding: 10px 12px; background: var(--card); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 6px 24px rgb(0 0 0 / .3); overflow-wrap: anywhere; }
 .news b { display: block; margin: 0 26px 3px 0; } .news .row { display: flex; flex-direction: row-reverse; gap: 6px; margin-top: 8px; }
 .news .pic { display: block; width: 100%; height: auto; margin: 6px 0; padding: 0; border: none; } .news .pic img { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 4px; }
-.news .go { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px; background: #1a66b3; color: #fff; font-weight: 600; } .news .go:hover { background: #15568f; text-decoration: none; }
+.news .go { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px; background: var(--go); color: #fff; font-weight: 600; } .news .go:hover { background: color-mix(in srgb, var(--go) 85%, #000); text-decoration: none; }
 .news .drop { position: absolute; right: 5px; top: 6px; height: 24px; padding: 0 5px; border-color: transparent; }
 @media (prefers-reduced-motion: no-preference) { .news { animation: rise .25s ease-out; } @keyframes rise { from { opacity: 0; transform: translateY(12px); } } }
 button, input { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 4px; height: 28px; }
 button { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
 button:hover { background: color-mix(in srgb, var(--card) 88%, rgb(127,127,127)); }
-button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
 input { width: 200px; padding: 0 8px; }
 input::placeholder { color: var(--dim); opacity: 1; }
 [hidden] { display: none !important; }
@@ -680,16 +839,16 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .card { position: absolute; left: 0; top: 0; width: 280px; padding: 8px 10px 6px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) { .card.new { animation: in .3s ease-out; } @keyframes in { from { opacity: 0; } } }
 .card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-:where(.world.tint:not(.marks)) .card.tone { background: color-mix(in oklab, var(--card) var(--keep), var(--tone)); border-color: color-mix(in oklab, var(--card) 45%, var(--tone)); }
+.world.tint:not(.marks) .card:not(.hit) { background: var(--ink, none) border-box; background-color: var(--card); } .world.tint:not(.marks) .card:not(.on, .picked, .fresh, .draft, .gone) { border-color: rgb(0 0 0 / .13); } /* On color, the date and the icons are dark (or light), so that they stay clear. */ .world.tint:not(.marks) .card { --dim: color-mix(in srgb, var(--text) 86%, transparent); } .world.tint:not(.marks) .card button.does { color: var(--text); }
+.dark .world.tint:not(.marks) .card:not(.on, .picked, .fresh, .draft, .gone) { border-color: rgb(255 255 255 / .17); }
 .world.only .card:not(.match, .draft, .on, .picked) { opacity: .22; }
 button.does, button.does:hover { position: relative; top: -1px; display: flex; flex: none; height: 16px; padding: 0; border: none; background: none; color: var(--dim); }
 .menu.why { bottom: auto; z-index: 5; width: 316px; padding: 10px 12px; gap: 4px; overflow-wrap: anywhere; }
 .why p { margin: 6px 0 2px; color: var(--dim); } .why .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
 .menu.why .chips button { height: 24px; padding: 0 6px; font-size: 12px; border: 1px solid var(--line); } .menu.why .chips .on { border-color: var(--accent); background: color-mix(in srgb, var(--card) 80%, var(--accent)); }
-.why .row { display: flex; justify-content: flex-end; gap: 6px; } .menu.why .row button { border: 1px solid var(--line); } .why .go { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px; background: #1a66b3; color: #fff; font-weight: 600; }
+.why .row { display: flex; justify-content: flex-end; gap: 6px; } .menu.why .row button { border: 1px solid var(--line); } .why .go { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px; background: var(--go); color: #fff; font-weight: 600; }
 .card.tone button.does { color: var(--tone); }
-.does .icon { width: 16px; height: 16px; }
-.does:hover::after { content: attr(data-tip); position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 2; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; color: var(--card); background: var(--text); pointer-events: none; }
+.does .icon { width: 16px; height: 16px; } .card button.none { color: var(--dim); opacity: .6; } .card button.none:hover { opacity: 1; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-height: 35px; padding: 4px 8px; background: var(--card); border-bottom: 1px solid var(--line); border-radius: 0; }
 .legend button { height: 26px; padding: 0 7px; border-color: transparent; background: none; font-variant-numeric: tabular-nums; }
 .legend button:hover { background: color-mix(in srgb, var(--card) 88%, rgb(127,127,127)); }
@@ -730,7 +889,7 @@ textarea { user-select: text; -webkit-user-select: text; }
 .jot .faces button:hover { background: rgb(127 127 127 / .15); } .jot .faces .on { background: rgb(240 180 0 / .2); box-shadow: inset 0 0 0 1.5px #d99a00; } .jot .faces .more { color: var(--dim); }
 .jot .faces + .faces { max-height: 140px; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 4px; }
 .jot .pics div { height: 56px; max-width: 72px; } .jot p { margin: 5px 4px 0; color: var(--dim); font-size: 12px; }
-a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+a { color: var(--link); text-decoration: none; } a:hover { text-decoration: underline; }
 .media { display: flex; gap: 4px; margin-top: 6px; }
 .media a, .media button { flex: 1; min-width: 0; height: 110px; padding: 0; border: none; position: relative; }
 .media.big { flex-direction: column; }
@@ -746,26 +905,28 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 .preview .where { position: absolute; bottom: 8px; color: #ddd; font-size: 12px; }
 .media img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; display: block; }
 .media span { display: inline-flex; align-items: center; gap: 4px; position: absolute; left: 4px; bottom: 4px; padding: 0 5px; border-radius: 4px; color: #fff; background: rgb(0 0 0 / .7); font-size: 12px; }
-.quote { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); }
+.quote { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; --ink: none; } .quote button.does { color: var(--tone); } .world.tint:not(.marks) .quote { background: var(--ink) border-box; background-color: var(--card); }
+.from { margin-bottom: 2px; color: var(--dim); font-size: 12px; } .from button { height: auto; padding: 0; border: none; background: none; color: var(--link); }
+.preview-link { display: block; margin-top: 6px; padding-bottom: 5px; overflow: hidden; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 4px; } .preview-link:hover { text-decoration: none; border-color: var(--edge); } .preview-link img { display: block; width: 100%; height: 120px; object-fit: cover; } .preview-link span { display: block; padding: 5px 8px 0; font-size: 12px; color: var(--dim); } .preview-link b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0 8px; font-weight: 600; }
 .quote .who { margin-bottom: 3px; font-size: 12px; }
 .quote .who img { width: 16px; height: 16px; }
 .said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-wrap; } .quote.open .said { -webkit-line-clamp: none; }
 .quote.long { cursor: pointer; } .quote.long:hover { border-color: var(--edge); }
 .who .name { position: relative; display: flex; min-width: 0; height: auto; padding: 0; gap: 6px; border: none; background: none; text-align: left; }
-.name:hover::after { content: attr(data-handle); position: absolute; left: 0; bottom: calc(100% + 5px); z-index: 2; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; color: var(--card); background: var(--text); pointer-events: none; }
-.card:hover { z-index: 1; }
+.tip { position: absolute; z-index: 8; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; color: var(--card); background: var(--text); pointer-events: none; }
 /* A small light runs around the border of a post while its replies load. */
 .card:has(> .flare):not(.on) { border-color: color-mix(in srgb, var(--line) 55%, var(--flare)); }
 .flare { position: absolute; left: -1px; top: -1px; width: calc(100% + 2px); height: calc(100% + 2px); overflow: visible; pointer-events: none; fill: none; stroke: var(--flare); stroke-linecap: round; filter: drop-shadow(0 0 5px var(--flare)); }
 .flare rect { opacity: .2; stroke-dasharray: 0 100; } .flare rect:last-child { opacity: 1; stroke: var(--hot); }
 .tiny .flare { display: none; }
+.tiny .comet { display: none; } .comet { stroke: var(--flare); stroke-linecap: round; filter: drop-shadow(0 0 5px var(--flare)); } .edges .comet path { vector-effect: none; } .comet .hot { stroke: var(--hot); }
 @media (prefers-reduced-motion: reduce) { .flare { display: none; } }
 .foot { display: flex; align-items: center; justify-content: space-between; margin: 5px -5px 0; color: var(--dim); font-size: 12px; }
 .foot .icon { width: 15px; height: 15px; }
 .foot button { margin: 0; height: 26px; padding: 0 5px; gap: 4px; color: inherit; border-color: transparent; background: none; font-variant-numeric: tabular-nums; }
 .foot.full button { padding: 0 1px; gap: 3px; }
-.foot button:hover { color: var(--accent); background: color-mix(in srgb, var(--card) 88%, var(--accent)); }
-.foot .heart:hover, .foot .heart.done { color: var(--like); } .foot .repost:hover, .foot .repost.done { color: var(--repost); } .foot .bookmark.done { color: var(--accent); }
+.foot button:hover { color: var(--link); background: color-mix(in srgb, var(--card) 88%, var(--accent)); }
+.foot .heart:hover, .foot .heart.done { color: var(--like); } .foot .repost:hover, .foot .repost.done { color: var(--repost); } .foot .bookmark.done { color: var(--link); }
 .foot .heart.done .icon, .foot .bookmark.done .icon { fill: currentColor; }
 .foot button > span:empty { display: none; }
 .tiny .foot, .tiny .time { visibility: hidden; }
@@ -777,21 +938,27 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 .menu.all { bottom: auto; z-index: 4; }
 .menu.filters { width: 288px; padding: 10px 12px; gap: 6px; } .filters .head { display: flex; justify-content: space-between; } .filters .head b { font-weight: 400; color: var(--dim); font-variant-numeric: tabular-nums; }
 .filters label { white-space: nowrap; display: flex; align-items: center; gap: 7px; margin-top: 4px; cursor: pointer; } .filters label input { appearance: none; position: relative; flex: none; width: 28px; height: 16px; margin: 0; padding: 0; border: none; border-radius: 8px; background: var(--edge); cursor: pointer; transition: background .12s; } .filters label input::before { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .12s; } .filters label input:checked { background: var(--accent); } .filters label input:checked::before { transform: translateX(12px); } .filters label i { margin-left: auto; font-style: normal; color: var(--dim); font-size: 12px; }
-.range { padding: 0 7px; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; } .bars { display: flex; align-items: flex-end; gap: 1px; height: 40px; margin-bottom: -4px; } .bars i { flex: 1; border-radius: 1px 1px 0 0; background: var(--edge); opacity: .45; } .bars .in { background: var(--accent); opacity: .85; }
+.range { padding: 0 7px; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; } .bars { display: flex; align-items: flex-end; gap: 1px; height: 40px; margin-bottom: -4px; } .bars i { flex: 1; border-radius: 1px 1px 0 0; background: var(--edge); opacity: .45; } .bars .in { background: var(--accent); opacity: .85; } .bars { position: relative; } .bars .late { background: linear-gradient(var(--new) var(--part), var(--edge) var(--part)); } .bars .late.in { background: linear-gradient(var(--new) var(--part), var(--accent) var(--part)); } .visit { position: absolute; top: 0; bottom: 4px; padding: 0 5px; border-left: 1px solid var(--new); color: var(--new); font-size: 11px; line-height: 12px; white-space: nowrap; } .visit.before { transform: translateX(-100%); border-left: 0; border-right: 1px solid var(--new); }
+.filters .range + .head { margin-top: 4px; }
 .track { position: relative; height: 24px; } .track::before { content: ''; position: absolute; left: 0; right: 0; top: 10px; height: 4px; border-radius: 2px; background: var(--line); }
 .track i { position: absolute; top: 6px; width: 1px; height: 12px; margin-left: -.5px; background: var(--dim); opacity: .6; } .fill { position: absolute; top: 10px; height: 4px; border-radius: 2px; background: var(--accent); cursor: grab; }
 .knob { position: absolute; top: 5px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--accent); }
 .knob:focus, .fill:focus { outline: none; } .knob:focus { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent); } .fill:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
 .ticks { position: relative; height: 15px; font-size: 11px; line-height: 15px; color: var(--dim); font-variant-numeric: tabular-nums; } .ticks span { position: absolute; transform: translateX(-50%); }
+.menu.fonts { bottom: auto; z-index: 7; } .fonts button { justify-content: space-between; gap: 18px; font-size: 14px; } .fonts i { font-style: normal; font-size: 12px; color: var(--dim); } .fonts code { font-family: ui-monospace, Menlo, monospace; }
+.write { position: relative; min-height: 62px; padding: 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; cursor: text; user-select: text; -webkit-user-select: text; } .write:focus { outline: 2px solid var(--link); } .write.empty::before { content: attr(data-hint); position: absolute; color: var(--dim); pointer-events: none; }
+.sign { font-style: normal; font-weight: 400; color: var(--dim); text-decoration: none; display: inline-block; } .md:not(.open) > .sign { display: none; } .bold { font-weight: 700; } .italic { font-style: italic; } .underline { text-decoration: underline; } .strikethrough { text-decoration: line-through; } .underline .strikethrough, .strikethrough .underline { text-decoration: underline line-through; } .typewriter { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.menu.colors { bottom: auto; z-index: 7; padding: 10px 12px; gap: 10px; } .colors label { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .colors input { width: 150px; height: 18px; padding: 0; accent-color: var(--link); }
+.seg { display: flex; gap: 1px; padding: 1px; background: var(--line); border-radius: 4px; overflow: hidden; } .menu .seg button { position: relative; flex: 1; justify-content: center; border-radius: 0; } .menu .seg button:first-child { border-radius: 3px 0 0 3px; } .menu .seg button:last-child { border-radius: 0 3px 3px 0; } .menu .seg [aria-pressed=true] { z-index: 1; color: #fff; background: var(--go); box-shadow: 0 0 0 1px var(--go); }
+.stack { position: absolute; left: 0; right: 0; top: calc(100% + 1px); height: 0; } .on > .stack { top: calc(100% + 2px); } .picked > .stack { top: calc(100% + 3px); } .stack i { position: absolute; height: 6px; background: var(--card); border: 1px solid var(--line); border-top: none; border-radius: 0 0 4px 4px; } .stack button { position: absolute; left: 50%; transform: translateX(-50%); height: 20px; padding: 0 6px; font-size: 12px; font-weight: 600; color: var(--dim); } .who { cursor: default; }
+.radar { position: relative; width: 290px; height: 196px; } .radar svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; } .radar div { position: absolute; left: 65px; top: 18px; width: 160px; height: 160px; } .radar text { font-size: 12px; fill: var(--text); } .radar .ring { fill: none; stroke: var(--line); } .radar .rim { fill: none; stroke: var(--text); stroke-opacity: .55; stroke-width: 1.5; }
 .menu.out { right: 6px; } .wait .icon { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } } .menu.copy { z-index: 7; }
 .box { margin-top: 0; cursor: default; }
-.box textarea { display: block; width: 100%; min-height: 62px; overflow: hidden; padding: 6px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; resize: none; }
-.box textarea::placeholder { color: var(--dim); opacity: 1; }
-textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
 .box .note { margin-top: 6px; }
 .box .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 6px 0 2px; }
-.box .go { background: #1a66b3; border-color: #1a66b3; color: #fff; font-weight: 600; }
-.box .go:hover { background: #15568f; }
+.box .go { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; }
+.box .go:hover { background: color-mix(in srgb, var(--go) 85%, #000); }
 .box .row button { padding: 0 7px; }
 .box button:disabled { opacity: .55; cursor: default; }
 .card.draft, .card.draft.on { border: 2px dotted var(--accent); box-shadow: none; }
@@ -828,7 +995,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   const legend = el('div', { className: 'legend', hidden: true, role: 'group', 'aria-label': 'Kinds of posts' });
   const kindsBtn = el('button', { onclick: () => { kindsOn = !kindsOn; only = null; try { localStorage.setItem('tweet-graph-kinds', kindsOn ? 'on' : 'off'); } catch { /* storage is blocked */ } refilter(); } }, icon('shapes')); kindsBtn.setAttribute('aria-label', 'Kinds of posts'); kindsBtn.setAttribute('data-tip', 'Kinds of posts');
   const peopleBtn = el('button', { className: 'people', hidden: true, 'aria-haspopup': 'menu', onpointerdown: e => { if (e.button) return; e.preventDefault(); const again = menu?.classList.contains('ppl'); closeMenu(); if (!again) openPeople(); }, onclick: e => { if (!e.detail && !menu) openPeople(); } });
-  const filterBtn = el('button', { 'aria-label': 'Filters', 'data-tip': 'Filter by likes and threads', 'aria-haspopup': 'dialog', onclick: () => { const again = menu?.classList.contains('filters'); closeMenu(); if (!again && rootId) openFilters(); } }, icon('sliders'));
+  const filterBtn = el('button', { 'aria-label': 'Filters', 'data-tip': 'Filter by likes, time and threads', 'aria-haspopup': 'dialog', onclick: () => { const again = menu?.classList.contains('filters'); closeMenu(); if (!again && rootId) openFilters(); } }, icon('sliders'));
   const tipped = b => { b.setAttribute('data-tip', b.getAttribute('aria-label')); return b; };
   const copyBtn = tipped(ib('copy', 'Copy the posts as text', () => openCopy()));
   const world = el('div', { className: 'world' }, edges);
@@ -836,11 +1003,20 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   const newBtn = el('button', { className: 'fresh', hidden: true, onclick: () => showNew(!newOnly) }, 'new'), seenBtn = tipped(ib('check', 'Mark all as seen', () => { for (const n of nodes.values()) n.fresh = false; showNew(false); })); newBtn.setAttribute('data-tip', 'Replies since you last opened this thread');
   const pane = el('div', { className: 'pane', tabIndex: -1, role: 'dialog', 'aria-label': 'Thread graph' },
     el('div', { className: 'bar' }, backBtn, find, filterBtn, peopleBtn, kindsBtn, newBtn, seenBtn, clearBtn, byBtn, pickBtn, countEl, moreBtn,
-      el('div', { className: 'side' }, copyBtn, stopBtn, tipped(ib('fit', 'Show the whole thread', fit)), ib('minus', 'Zoom out', () => zoom(1 / 1.3)), ib('plus', 'Zoom in', () => zoom(1.3)))), legend, view, newsEl);
+      el('div', { className: 'side' }, copyBtn, stopBtn, tipped(ib('fit', 'Show the whole thread', () => fit())), ib('minus', 'Zoom out', () => zoom(1 / 1.3)), ib('plus', 'Zoom in', () => zoom(1.3)))), legend, view, newsEl);
   const back = el('div', { className: 'back', onpointerdown: e => { if (e.target === back) { e.preventDefault(); pane.focus({ preventScroll: true }); } } }, pane);
   const bg = (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || []).map(Number);
   const pageDark = bg.length >= 3 && bg[3] !== 0 ? bg[0] + bg[1] + bg[2] < 384 : /dark/.test(getComputedStyle(document.documentElement).colorScheme);
   back.classList.toggle('dark', pageDark);
+  // The color that the user chose in X, from a link on X's page. X's blue keeps the blue of the graph. For each other color: the border and the text in light mode, then in dark mode.
+  // The shades are X's color where it shows well (at least 2.2 to 1 for borders), and darker or lighter ones for text (4.6 to 1).
+  const TINTS = { '255, 212, 0': ['#ceab00', '#826c00', '#ffd400', '#ffd400'], '249, 24, 128': ['#f91880', '#cf146b', '#f91880', '#fa4f9e'], '120, 86, 255': ['#7856ff', '#7151f0', '#7856ff', '#987fff'], '255, 122, 0': ['#ff7a00', '#ac5200', '#ff7a00', '#ff7a00'], '0, 186, 124': ['#00ba7c', '#007d53', '#00ba7c', '#00ba7c'] };
+  for (const a of document.links) {
+    const t = TINTS[getComputedStyle(a).color.slice(4, -1)]; if (!t) continue;
+    const put = (k, v) => back.style.setProperty(k, v); put('--accent', t[pageDark * 2]); put('--link', t[pageDark * 2 + 1]); put('--go', t[1]);
+    if (t[1] === '#007d53') put('--new', pageDark ? '#4aa3ef' : '#1a66b3'); // New replies are green, so next to a green accent they are blue.
+    break;
+  }
   shadow.append(back);
 
   function setStatus(s, tip = '') { status = s; statusEl.textContent = s; if (tip) countEl.setAttribute('data-tip', tip); else countEl.removeAttribute('data-tip'); }
@@ -889,7 +1065,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     try {
       await until(() => !running, 15000); if (closed || running) return;
       if (rootId && connected) await savePosts();
-      homeId ||= rootId; threadsOnly = false; byHandle = only = people = newOnly = likes = lineEnd = selected = clicked = null; search.value = ''; runSearch(null); order = []; clearBtn.hidden = true;
+      homeId ||= rootId; threadsOnly = false; byHandle = only = people = newOnly = likes = times = lineEnd = selected = clicked = null; search.value = ''; runSearch(null); order = []; clearBtn.hidden = true;
       emptyGraph(id); nameBack(); stopBtn.hidden = false;
       run().then(() => { if (focus && nodes.has(focus) && !closed) select(focus); });
     } finally { moving = false; }
@@ -901,7 +1077,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   }
   function emptyGraph(id) {
     for (const n of nodes.values()) n.el?.remove();
-    nodes.clear(); received.clear(); verified.clear(); goneIds.clear(); expanded.clear(); seenCursors.clear(); queue.length = 0; shown = []; closeJot(); clearPicked();
+    nodes.clear(); received.clear(); verified.clear(); goneIds.clear(); expanded.clear(); seenCursors.clear(); queue.length = 0; shown = []; closeJot(); clearPicked(); folded.clear();
     startId = id; rootId = null; connected = paused = false; savedCount = lastOpened = 0; camera.set = false; drafts.clear(); notes.clear(); drawEdges(); paintKinds();
   }
   function showMessage(text, reload) {
@@ -929,6 +1105,12 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
       const target = u && /^https?:/.test(u.expanded_url || '') ? u.expanded_url : part;
       out.push(/^https:\/\/t\.co\//.test(part) ? away(target, {}, u?.display_url || part) : part);
     }
+    if (n.marks) { let at = 0; return out.flatMap((x, i) => {
+      if (typeof x !== 'string') { at += rest.split(/(https:\/\/t\.co\/\w+)/)[i].length; return x; }
+      const from = at, end = at += x.length, list = []; let done = from;
+      for (const [a, z, bold, italic] of n.marks) { const l = Math.max(a, from), r = Math.min(z, end); if (l >= r) continue; const said = n.text.slice(l, r); list.push(n.text.slice(done, l), bold ? el('b', {}, italic ? el('i', {}, said) : said) : el('i', {}, said)); done = r; }
+      return [...list, n.text.slice(done, end)];
+    }); }
     return out;
   }
 
@@ -936,7 +1118,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   function author(n) {
     const tag = el('span', { className: 'tag' }, n.name);
     tag.style.background = color(n.handle);
-    return [el('button', { className: 'name', 'data-handle': `@${n.handle}`, 'aria-label': `${n.name}, show all posts by this author`, onclick: () => showAuthor(n.handle === byHandle ? null : n.handle) },
+    return [el('button', { className: 'name', 'data-handle': `@${n.handle}`, 'aria-label': `${n.name}, show all posts by this author`, onclick: e => { if (e.detail > 1) { if (e.detail === 2) showAuthor(byBefore); return; } byBefore = byHandle; showAuthor(n.handle === byHandle ? null : n.handle); } },
       n.avatar && el('img', { src: n.avatar, alt: '', draggable: false }), tag)];
   }
 
@@ -946,10 +1128,11 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   const picked = new Set();
   const pickedPosts = () => shown.filter(n => picked.has(n.id) && isPost(n));
   const nPosts = k => `${k} ${k === 1 ? 'post' : 'posts'}`;
+  let byBefore = null; // A double click on a name closes the branch, so its second click takes back the first one.
   function showAuthor(handle) { byHandle = handle; paintMarks(); }
   // Shows the kinds on the cards, and counts them in the legend. A press on a kind in the legend dims all other posts.
   let legendNow = '';
-  function labelIcon(n, k) { const does = k.does || 'link', tip = [does[0].toUpperCase() + does.slice(1), k.sounds].filter(Boolean).join(' · '), b = el('button', { className: 'does', 'aria-label': tip, 'data-tip': tip, onclick: () => openLabel(n, b) }, icon(signOf(k))); return b; }
+  function labelIcon(n, k) { const does = k.does || (k.maybe ? `maybe ${k.maybe}` : k.link ? 'link' : 'no clear move'), tip = [does[0].toUpperCase() + does.slice(1), k.sounds].filter(Boolean).join(' · '), b = el('button', { className: `does${does.includes(' ') ? ' none' : ''}`, 'aria-label': tip, 'data-tip': tip, onclick: () => openLabel(n, b) }, icon(signOf(k))); return b; }
   // People: the posts by the people that the user follows, by followers, or by both.
   const PEOPLE = { follows: ['People I follow', n => n.follows], followers: ['People who follow me', n => n.followsMe], mutuals: ['Mutuals', n => n.follows && n.followsMe], any: ['Any of these', n => n.follows || n.followsMe] };
   let people = null;
@@ -962,92 +1145,92 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     window.addEventListener('pointerup', up, { once: true });
   }
   // Filters: a range of likes dims the other posts, and "Threads only" takes the replies without an answer out of the graph.
-  let likes = null, threadsOnly = false;
+  let likes = null, times = null, threadsOnly = false; // `likes` and `times`: from, and up to but without.
   const isSingle = c => isReply(c) && !c.mine && !c.children.length && (finished || !c.replies); // While the thread loads, a reply with answers stays.
+  // The steps between the bars. For the likes, they get larger to the right; for the time, each bar is the same round length.
+  const likeSteps = top => { const out = [0], end = top + 1, long = Math.log1p(end / 2); while (out.at(-1) < end) out.push(Math.min(end, Math.max(out.at(-1) + 1, Math.round(2 * Math.expm1(Math.log1p(out.at(-1) / 2) + long / 32))))); return out; };
+  const timeSteps = (a, z) => { const part = [5, 10, 15, 20, 30, 60, 120, 360, 1440, 10080].map(m => m * 6e4).find(m => (z - a) / m <= 34) || (z - a) / 30, out = [Math.floor(a / part) * part]; while (out.at(-1) <= z) out.push(out.at(-1) + part); return out; };
   function openFilters() {
-    const max = Math.max(1, ...whole.filter(n => isPost(n) && n.id !== rootId).map(n => n.likes || 0)), value = el('b', {});
-    const say = () => { const k = whole.filter(n => isPost(n) && fits(n)).length; value.textContent = likes ? `${likes[0] === likes[1] ? short(likes[0]) : `${short(likes[0])}–${short(Math.min(likes[1], max))}`} · ${nPosts(k)}` : 'Any'; };
-    let next = 0; const paint = () => { say(); next ||= requestAnimationFrame(() => { next = 0; if (!closed) refilter(); }); };
-    const toggle = (label, hint, on, run) => el('label', {}, el('input', { type: 'checkbox', role: 'switch', checked: on, onchange: e => { run(e.target.checked); refilter(); say(); } }), label, el('i', {}, hint));
-    menu = el('div', { className: 'menu all copy filters', role: 'dialog', 'aria-label': 'Filters' }, el('div', { className: 'head' }, 'Likes', value), rangeSlider(whole.filter(n => isPost(n) && n.id !== rootId).map(n => n.likes || 0), max, likes, v => { likes = v; paint(); }),
+    const list = whole.filter(n => isPost(n) && n.id !== rootId), heads = [], tell = () => heads.forEach(f => f()); let next = 0;
+    const paint = () => { tell(); next ||= requestAnimationFrame(() => { next = 0; if (!closed) { refilter(); tell(); } }); };
+    const part = (name, get, steps, ticks, say, now, put, visit) => {
+      const value = el('b', {}), end = steps.length - 1, fill = l => steps.slice(0, -1).map((a, i) => l.filter(n => get(n) >= a && get(n) < steps[i + 1]).length), at = (v, other) => { const i = steps.findIndex(x => x >= v); return i < 0 ? other : i; }; let range = now;
+      heads.push(() => { value.textContent = range ? `${say(range)} · ${nPosts(whole.filter(n => isPost(n) && fits(n)).length)}` : 'Any'; });
+      // The line of the last visit, and the part of each bar that is new.
+      const k = visit ? steps.findLastIndex(x => x <= visit) : -1, mark = k >= 0 && k < end ? k + (visit - steps[k]) / (steps[k + 1] - steps[k]) : null;
+      return [el('div', { className: 'head' }, name, value), rangeSlider(fill(list), steps, ticks, range ? [at(range[0], 0), at(range[1], end)] : [0, end], name, (lo, hi) => { put(range = !lo && hi === end ? null : [lo ? steps[lo] : -Infinity, hi === end ? Infinity : steps[hi]]); paint(); }, visit ? fill(list.filter(n => n.fresh)) : [], mark)];
+    };
+    const top = Math.max(1, ...list.map(n => n.likes || 0)), likeEnds = likeSteps(top), all = list.map(n => n.time).filter(Boolean), a = Math.min(...all), z = Math.max(...all), ends = all.length ? timeSteps(a, z) : [], long = z - a > 1728e5, each = Math.max(1, Math.ceil((ends.length - 1) / 5));
+    const clock = t => new Intl.DateTimeFormat(undefined, long ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(t), toggle = (label, hint, on, run) => el('label', {}, el('input', { type: 'checkbox', role: 'switch', checked: on, onchange: e => { run(e.target.checked); refilter(); tell(); } }), label, el('i', {}, hint));
+    menu = el('div', { className: 'menu all copy filters', role: 'dialog', 'aria-label': 'Filters' },
+      ...part('Likes', n => n.likes || 0, likeEnds, [...[0, 10, 100, 1e3, 1e4, 1e5].filter(t => t < top * 0.7).map(t => [likeEnds.findLastIndex(x => x <= t), short(t)]), [likeEnds.length - 1, short(top)]], ([lo, hi]) => { const l = Math.max(0, lo), h = Math.min(hi - 1, top); return l === h ? short(l) : `${short(l)}–${short(h)}`; }, likes, v => { likes = v; }),
+      ...(ends.length > 4 ? part('Time', n => n.time || 0, ends, ends.map((t, i) => [i, clock(t)]).filter(([i]) => i % each === 0 && i < ends.length - each / 2), ([lo, hi]) => `${clock(Math.max(lo, ends[0]))}–${clock(Math.min(hi, ends.at(-1)))}`, times, v => { times = v; }, lastOpened) : []),
       toggle('Threads only', 'hides single replies', threadsOnly, v => { threadsOnly = v; }),
       toggle('Fade the others', 'instead of hiding', fade, v => { fade = v; try { localStorage.setItem('tweet-graph-fade', v ? 'on' : 'off'); } catch { /* storage is blocked */ } }));
-    say(); pane.append(menu); const p = pane.getBoundingClientRect(), b = filterBtn.getBoundingClientRect(); menu.style.top = `${b.bottom - p.top + 4}px`; menu.style.left = `${Math.max(4, Math.min(b.left - p.left, p.width - menu.offsetWidth - 4))}px`; menu.querySelector('.fill').focus({ preventScroll: true });
+    tell(); pane.append(menu); const p = pane.getBoundingClientRect(), b = filterBtn.getBoundingClientRect(); menu.style.top = `${b.bottom - p.top + 4}px`; menu.style.left = `${Math.max(4, Math.min(b.left - p.left, p.width - menu.offsetWidth - 4))}px`; menu.querySelector('.fill').focus({ preventScroll: true });
   }
-  // A range with two ends on a log scale. A drag of the part between them moves the whole window. Past an end the window gets shorter, and it grows
-  // again on the way back. The ends and the window snap to the marks, a double click selects everything, and the arrow keys move the part with the focus.
-  // The bars above it show how many values lie at each place. Their height is a square root, so that a few posts can be seen next to many.
-  function rangeSlider(values, max, range, change) {
-    const C = 2, place = n => Math.log1p(n / C) / Math.log1p(max / C), stops = [0, ...[10, 100, 1e3, 1e4, 1e5, 1e6].filter(n => n < max && place(n) < 0.9), max], marks = stops.map(place);
-    const at = u => { const i = marks.findIndex(m => Math.abs(m - u) < 1e-6); return i >= 0 ? stops[i] : Math.round(C * Math.expm1(u * Math.log1p(max / C))); }, fit = u => Math.max(0, Math.min(1, u)), snap = u => marks.find(m => Math.abs(m - u) < 0.015) ?? u;
-    let a = range ? fit(place(range[0])) : 0, w = (range ? fit(place(range[1])) : 1) - a; // The window: it can begin before 0 or end after 1.
-    const knob = label => el('span', { className: 'knob', role: 'slider', tabIndex: 0, 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': max }), low = knob('Fewest likes'), high = knob('Most likes'), fill = el('span', { className: 'fill', role: 'group', tabIndex: 0, 'aria-label': 'The range. The arrow keys move it.' });
-    const BARS = 32, bins = Array(BARS).fill(0); for (const v of values) bins[Math.min(BARS - 1, Math.floor(place(v) * BARS))]++;
-    const top = Math.sqrt(Math.max(1, ...bins)), bars = bins.map(k => { const b = el('i', {}); b.style.height = `${k ? Math.max(6, Math.sqrt(k) / top * 100) : 0}%`; return b; });
-    const show = () => { const x = fit(a), z = fit(a + w); bars.forEach((b, i) => b.classList.toggle('in', (i + 1) / BARS > x + 1e-6 && i / BARS < z - 1e-6 || (x === z && Math.min(BARS - 1, Math.floor(x * BARS)) === i))); low.style.left = `${x * 100}%`; high.style.left = `${z * 100}%`; fill.style.left = `${x * 100}%`; fill.style.width = `${(z - x) * 100}%`; low.setAttribute('aria-valuenow', at(x)); high.setAttribute('aria-valuenow', at(z)); return [x, z]; };
-    const set = (x, y) => { a = x; w = y; const [l, h] = show(); change(l <= 0 && h >= 1 ? null : [at(l), h >= 1 ? Infinity : at(h)]); };
-    const slide = d => set(Math.max(-w, Math.min(1, a + d)), w), low_ = u => { const z = fit(a + w), x = Math.min(fit(u), z); set(x, z - x); }, high_ = u => { const x = fit(a); set(x, Math.max(fit(u), x) - x); };
-    const box = el('div', { className: 'range', ondblclick: () => { set(0, 1); fill.focus({ preventScroll: true }); }, onkeydown: e => {
-      const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key] * (e.shiftKey ? 0.06 : 0.01); if (!d) return;
-      e.preventDefault(); e.stopPropagation(); const t = e.target; if (t === low) low_(fit(a) + d); else if (t === high) high_(fit(a + w) + d); else slide(d);
+  // A slider with two ends over bars. An end always stands between two bars. `a` and `w` are the free place and width of the window: past an edge it gets shorter, and it grows again on the way back. `news`: how many posts of each bar are new.
+  function rangeSlider(counts, steps, ticks, [lo, hi], name, change, news, mark) {
+    const last = counts.length, fit = v => Math.max(0, Math.min(last, v)), pc = v => `${v / last * 100}%`, top = Math.sqrt(Math.max(1, ...counts)), at = (e, v) => { e.style.left = pc(v); return e; }; let a = lo, w = hi - lo;
+    const knob = label => el('span', { className: 'knob', role: 'slider', tabIndex: 0, 'aria-label': `${name}, ${label}` }), low = knob('from'), high = knob('to'), fill = el('span', { className: 'fill', role: 'group', tabIndex: 0, 'aria-label': `${name}. The arrow keys move the range.` });
+    const bars = counts.map((k, i) => { const b = el('i', {}); b.style.height = `${k ? Math.max(6, Math.sqrt(k) / top * 100) : 0}%`; if (news[i]) { b.className = 'late'; b.style.setProperty('--part', `${news[i] / k * 100}%`); } return b; }); // The height is a square root, so that one post still shows next to many.
+    const show = () => { lo = Math.min(last - 1, Math.round(fit(a))); hi = Math.max(lo + 1, Math.round(fit(a + w))); bars.forEach((b, i) => b.classList.toggle('in', i >= lo && i < hi)); at(low, lo); at(fill, lo); at(high, hi); fill.style.width = pc(hi - lo); low.setAttribute('aria-valuenow', steps[lo]); high.setAttribute('aria-valuenow', steps[hi] - 1); };
+    const set = (x, y) => { const was = `${lo} ${hi}`; a = x; w = y; show(); if (was !== `${lo} ${hi}`) change(lo, hi); }, setLow = v => { const z = fit(a + w), x = Math.min(fit(v), z); set(x, z - x); }, setHigh = v => { const x = fit(a); set(x, Math.max(fit(v), x) - x); };
+    const box = el('div', { className: 'range', ondblclick: () => { set(0, last); fill.focus({ preventScroll: true }); }, onkeydown: e => {
+      const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key] * (e.shiftKey ? 5 : 1); if (!d) return; e.preventDefault(); e.stopPropagation();
+      const x = Math.max(0, Math.min(hi - 1, lo + d)); if (e.target === low) set(x, hi - x); else if (e.target === high) set(lo, Math.max(1, Math.min(last - lo, hi + d - lo))); else set(Math.max(0, Math.min(last - (hi - lo), lo + d)), hi - lo);
     }, onpointerdown: e => {
-      if (e.button) return; e.preventDefault();
-      const r = track.getBoundingClientRect(), pos = v => (v.clientX - r.left) / r.width, u = pos(e), x = fit(a), z = fit(a + w), near = v => Math.abs(v - u) * r.width <= 9, a0 = a, w0 = w;
-      const part = near(x) && near(z) ? fill : near(x) ? low : near(z) ? high : u > x && u < z ? fill : u < x ? low : high;
-      const move = v => {
-        if (part !== fill) { (part === low ? low_ : high_)(snap(fit(pos(v)))); return; }
-        let d = pos(v) - u; const jumps = marks.flatMap(m => [m - a0 - d, m - a0 - w0 - d]).filter(j => Math.abs(j) < 0.015).sort((p, q) => Math.abs(p) - Math.abs(q)); d += jumps[0] || 0;
-        set(Math.max(-w0, Math.min(1, a0 + d)), w0);
-      };
-      box.setPointerCapture(e.pointerId); part.focus({ preventScroll: true }); if (part !== fill) move(e);
+      if (e.button) return; e.preventDefault(); const r = track.getBoundingClientRect(), pos = v => (v.clientX - r.left) / r.width * last, u = pos(e), near = v => Math.abs(v - u) / last * r.width <= 9, a0 = a, w0 = w, part = near(lo) && near(hi) ? fill : near(lo) ? low : near(hi) ? high : u > lo && u < hi ? fill : u < lo ? low : high;
+      const move = v => part === fill ? set(Math.max(-w0, Math.min(last, a0 + pos(v) - u)), w0) : (part === low ? setLow : setHigh)(pos(v)); box.setPointerCapture(e.pointerId); part.focus({ preventScroll: true }); if (part !== fill) move(e);
       box.onpointermove = move; box.onpointerup = box.onpointercancel = box.onlostpointercapture = () => { box.onpointermove = null; };
-    } }), track = el('div', { className: 'track' }, ...marks.slice(1, -1).map(m => { const i = el('i', {}); i.style.left = `${m * 100}%`; return i; }), fill, low, high);
-    box.append(el('div', { className: 'bars', 'aria-hidden': 'true' }, ...bars), track, el('div', { className: 'ticks' }, ...stops.map((n, i) => { const t = el('span', {}, short(n)); t.style.left = `${marks[i] * 100}%`; return t; }))); show(); return box;
+    } }), track = el('div', { className: 'track' }, ...ticks.filter(([i]) => i > 0 && i < last).map(([i]) => at(el('i', {}), i)), fill, low, high);
+    box.append(el('div', { className: 'bars', 'aria-hidden': 'true' }, ...bars, mark !== null && mark !== undefined && at(el('span', { className: mark > last / 2 ? 'visit before' : 'visit' }, 'last visit'), mark)), track, el('div', { className: 'ticks' }, ...ticks.map(([i, text]) => at(el('span', {}, text), i)))); show(); return box;
   }
   // Hides the posts that the filters leave out, or fades them (`fade`). A post stays, faded, when a post that fits is below it.
   let fade = false, whole = []; try { fade = localStorage.getItem('tweet-graph-fade') === 'on'; } catch { /* storage is blocked */ }
   // `whole` holds the posts before the filters: the counts, the menus and the slider are about these.
   let query = '', order = [], lastEscape = 0; // `order` holds the filters that are on, the newest last.
-  const CLEAR = { search: () => { search.value = query = ''; }, kind: () => { only = null; }, people: () => { people = null; }, fresh: () => { newOnly = null; }, likes: () => { likes = null; }, threads: () => { threadsOnly = false; } };
-  const filtering = () => !!(query || only || people || newOnly || likes || threadsOnly);
+  const CLEAR = { search: () => { search.value = query = ''; }, kind: () => { only = null; }, people: () => { people = null; }, fresh: () => { newOnly = null; }, likes: () => { likes = null; }, time: () => { times = null; }, threads: () => { threadsOnly = false; } };
+  const filtering = () => !!(query || only || people || newOnly || likes || times || threadsOnly);
   function clearFilters(names) { for (const k of names) CLEAR[k](); refilter(); runSearch(null); }
   const chose = (group, has) => { const l = [...only].filter(group); return !l.length || l.some(x => has.includes(x)); };
   function fits(n) {
     const k = only && kindsOn && handNet ? kindOf(n) : null;
-    return (!query || `${n.name} @${n.handle} ${n.text}`.toLowerCase().includes(query)) && !(threadsOnly && n.parent === rootId && isSingle(n)) && (!only || (chose(x => DOES[x], [k?.does, k?.link && 'link']) && chose(x => !DOES[x], [k?.sounds]))) && (!people || !!PEOPLE[people][1](n)) && (!newOnly || newOnly.has(n) || !!n.fresh) && (!likes || n.id === rootId || ((n.likes || 0) >= likes[0] && (n.likes || 0) <= likes[1]));
+    return (!query || `${n.name} @${n.handle} ${n.text + plainFont(' ' + n.text)} ${n.translated?.text || ''} ${n.card?.title || ''}`.toLowerCase().includes(query)) && !(threadsOnly && n.parent === rootId && isSingle(n)) && (!only || (chose(x => DOES[x], [k?.does, k?.maybe, k?.link && 'link']) && chose(x => !DOES[x], feelsOf(k)))) && (!people || !!PEOPLE[people][1](n)) && (!newOnly || newOnly.has(n) || !!n.fresh) && (!likes || n.id === rootId || ((n.likes || 0) >= likes[0] && (n.likes || 0) < likes[1])) && (!times || n.id === rootId || (n.time >= times[0] && n.time < times[1]));
   }
-  // After a change of a filter. The view moves only when no post that fits is in it, and it goes back when the filters are off again, unless the user moved it.
+  // After a change of a filter. The view moves only when neither the first post nor a post that fits is in it, and it goes back when the filters are off again, unless the user moved it.
   let home = null; // { from, to }: the view before the filters, and the view that they led to.
   // For a search (`all`), it moves until all results show.
   function refilter(all) {
-    const on = { search: query, kind: only, people, fresh: newOnly, likes, threads: threadsOnly }; order = order.filter(k => on[k]); for (const k in on) if (on[k] && !order.includes(k)) order.push(k);
+    const on = { search: query, kind: only, people, fresh: newOnly, likes, time: times, threads: threadsOnly }; order = order.filter(k => on[k]); for (const k in on) if (on[k] && !order.includes(k)) order.push(k);
     clearBtn.hidden = !order.length; clearBtn.firstChild.data = order.length > 1 ? `Clear ${order.length} filters` : 'Clear the filter';
     if (!rootId) { paintKinds(); return; }
     const now = { ...camera }, near = (a, b) => a && b && Math.abs(a.s - b.s) < 1e-3 && Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2, same = !!home && (near(aim, home.to) || near(now, home.to));
-    cancelAnimationFrame(flight); aim = null; refresh();
+    cancelAnimationFrame(flight); aim = null; refresh(nodes.get(rootId)); // The first post keeps its place on the screen.
     if (!filtering()) { if (same && home.from) flyTo(home.from); home = null; return; }
     home = { from: !home ? now : same ? home.from : null, to: { ...camera } };
-    const v = viewBox(0), list = shown.filter(n => isPost(n) && n.id !== rootId && fits(n)); if (list.length && (all || !list.some(n => n.x + W > v.l && n.x < v.r && n.y + n.h > v.t && n.y < v.b)) && showAll(list)) home.to = aim || { ...camera };
+    const v = viewBox(0), list = shown.filter(n => isPost(n) && n.id !== rootId && fits(n)); if (list.length && isOut(nodes.get(rootId), v) && (all || list.every(n => isOut(n, v))) && showAll(list)) home.to = aim || { ...camera };
   }
   function paintKinds() {
     const count = {}, on = kindsOn && !!handNet, tied = whole.some(n => isPost(n) && n.follows !== undefined);
     for (const n of whole) {
+      n.qv?.showKind(on);
       if (!isPost(n)) { if (n.el) n.showLabel?.(); continue; }
       const k = on ? kindOf(n) : null, does = k?.does || null, sounds = k?.sounds || null, link = k?.link ? 'link' : null;
-      for (const x of [does, sounds, link]) if (x) count[x] = (count[x] || 0) + 1;
+      for (const x of [does || k?.maybe, link, ...feelsOf(k)]) if (x) count[x] = (count[x] || 0) + 1;
 if (!n.el) continue;
       n.el.classList.toggle('match', fits(n));
-      const key = `${does} ${sounds} ${k?.second} ${link}`;
+      const key = `${on} ${does} ${k?.maybe} ${sounds} ${k?.second} ${link}`;
       if (n.kindShown === key && n.kindEl === n.el) continue;
       n.kindShown = key; n.kindEl = n.el;
       n.el.classList.toggle('tone', !!sounds);
       if (sounds) n.el.style.setProperty('--tone', `var(--${sounds})`);
       const who = n.el.querySelector(':scope > .who'); who.querySelector('.does')?.remove();
-      if (does || link) who.append(labelIcon(n, k));
+      if (on && n.text.trim()) who.append(labelIcon(n, k));
     }
-    world.classList.toggle('only', filtering()); filterBtn.classList.toggle('on', !!(likes || threadsOnly)); kindsBtn.hidden = !handNet; kindsBtn.classList.toggle('on', on); kindsBtn.setAttribute('aria-pressed', on); legend.hidden = !on;
+    world.classList.toggle('only', filtering()); filterBtn.classList.toggle('on', !!(likes || times || threadsOnly)); kindsBtn.hidden = !handNet; kindsBtn.classList.toggle('on', on); kindsBtn.setAttribute('aria-pressed', on); legend.hidden = !on;
     peopleBtn.hidden = !tied; peopleBtn.classList.toggle('on', !!people); peopleBtn.setAttribute('aria-label', `Show posts by: ${people ? PEOPLE[people][0] : 'Everyone'}`); if (peopleBtn.lastChild?.data !== (people ? PEOPLE[people][0] : undefined) || !peopleBtn.firstChild) peopleBtn.replaceChildren(icon('user'), ...(people ? [PEOPLE[people][0]] : []));
-    world.classList.toggle('tint', on && tint);
+    world.classList.toggle('tint', on && tint); inkSoon();
     const now = JSON.stringify([count, [...only || []], tint]); if (now === legendNow) return;
     legendNow = now;
     const focus = legend.contains(shadow.activeElement) && shadow.activeElement.dataset.kind;
@@ -1058,7 +1241,8 @@ if (!n.el) continue;
     } }, sign, x[0].toUpperCase() + x.slice(1), el('b', {}, count[x])); b.style.setProperty('--tone', `var(--${x})`); return b; };
     const most = list => list.filter(x => count[x] || only?.has(x)).sort((a, b) => (count[b] || 0) - (count[a] || 0));
     legend.replaceChildren(...most(Object.keys(DOES).filter(x => x !== 'link')).map(x => item(x, icon(DOES[x]))), ...most(['link']).map(x => item(x, icon('link'))), el('span', { className: 'gap' }), ...most(SOUNDS).map(x => item(x, el('span', { className: 'swatch' }))), 
-      el('button', { className: `paint${tint ? ' on' : ''}`, 'data-kind': 'paint', 'aria-pressed': tint, onclick: () => { tint = !tint; try { localStorage.setItem('tweet-graph-tint', tint ? 'on' : 'off'); } catch { /* storage is blocked */ } paintKinds(); } }, 'Color the cards'));
+      el('button', { className: `paint${tint ? ' on' : ''}`, 'data-kind': 'paint', 'aria-haspopup': 'dialog', onclick: e => openColors(e.currentTarget) }, 'Color the cards'));
+    if (menu?.classList.contains('colors')) menu.from = legend.querySelector('.paint');
     if (focus) legend.querySelector(`[data-kind=${focus}]`)?.focus({ preventScroll: true });
   }
   function clearPicked() { picked.clear(); paintMarks(); }
@@ -1099,13 +1283,14 @@ if (!n.el) continue;
   }
   // A press on a photo opens it large. A press on a video plays it in the card, which grows to fit it.
   // A GIF plays at full size from the start, and a press pauses it. Only the GIFs inside the view play.
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  
   function gifBox(m) {
-    const film = el('video', { src: m.play, poster: m.src + '?name=small', loop: true, muted: true, playsInline: true, preload: 'none' });
-    film.style.aspectRatio = `${m.w} / ${m.h}`;
-    const sign = el('span', {}), b = el('button', { className: 'gif', onclick: () => { m.paused = !(m.paused ?? calm); b.sync(true); } }, film, sign);
+    const film = el('video', { src: m.play, poster: m.src + '?name=small', loop: true, muted: true, playsInline: true, preload: 'none' }), still = el('img', { src: film.poster, alt: 'GIF in the post', draggable: false });
+    film.style.aspectRatio = still.style.aspectRatio = `${m.w} / ${m.h}`; // A paused video still costs time in each frame, so a GIF that is far away is a picture.
+    const sign = el('span', {}), b = el('button', { className: 'gif', onclick: () => { m.paused = !(m.paused ?? calm); b.sync(true); } }, still, sign);
     b.sync = inView => {
       const stop = m.paused ?? calm;
+      const now = inView ? film : still; if (b.firstChild !== now) b.firstChild.replaceWith(now);
       if (stop || !inView) film.pause(); else film.play().catch(() => {});
       sign.replaceChildren(icon(stop ? 'play' : 'pause'), 'GIF'); b.setAttribute('aria-label', stop ? 'Play the GIF' : 'Pause the GIF');
     };
@@ -1161,15 +1346,28 @@ if (!n.el) continue;
   }
 
   // The post that `n` quotes: four lines of it. When there is more, a click shows the rest and the pictures, and another click hides them.
-  function quoteCard(q, n) {
-    const said = el('div', { className: 'said' }, ...richText({ links: [], ...q })), media = q.media?.length > 0 && mediaBox({ ...q }, n); if (media) media.hidden = true;
-    const toggle = () => { const open = card.classList.toggle('open'); card.setAttribute('aria-expanded', open); if (media) media.hidden = !open; remeasure(n); };
+  // The text of a post. If X has translated it, the translation shows, with a line that brings back the original. `owner` is the post whose card holds the text.
+  function textBox(n, cls, owner = n) {
+    const box = el('div', { className: cls }), t = n.translated, fill = () => box.replaceChildren(...richText({ links: [], ...n, ...(t && !n.original ? { text: t.text, marks: null } : {}) })); fill(); if (!t) return [box];
+    let from = t.from; try { from = new Intl.DisplayNames(['en'], { type: 'language' }).of(t.from); } catch { /* not a code */ }
+    const b = el('button', { onclick: e => { e.stopPropagation(); n.original = !n.original; fill(); say(); remeasure(owner); } }), line = el('div', { className: 'from' }), say = () => { line.replaceChildren(n.original ? '' : `Translated from ${from} · `, b); b.textContent = n.original ? 'Show the translation' : 'Show original'; }; say(); return [line, box];
+  }
+  const linkCard = c => away(c.to || c.url, { className: 'preview-link' }, c.src && el('img', { src: c.src, alt: '', draggable: false }), el('span', {}, c.site), el('b', {}, c.title));
+  // The quoted post has its own icon and color. `n.qv` is its copy for this card: the saved post must hold no elements.
+  function quoteCard(post, n) {
+    const q = n.qv = { links: [], ...post };
+    const [said, line] = textBox(q, 'said', n).reverse(), media = q.media?.length > 0 && mediaBox({ ...q }, n); if (media) media.hidden = !!q.text; // Without a text, the picture or the video shows at once.
+    const toggle = () => { const old = places(), open = card.classList.toggle('open'); card.setAttribute('aria-expanded', open); if (media) media.hidden = !open; remeasure(n); slide(old, n); };
     const card = el('div', { className: 'quote', onclick: e => { if (e.shiftKey || moved || !card.classList.contains('long') || e.target.closest('a,button,video')) return; e.stopPropagation(); toggle(); },
       onkeydown: e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); toggle(); } } },
-    el('div', { className: 'who' }, ...author(q), q.id && el('span', { className: 'time' }, away(postUrl(q), { 'aria-label': `Open the quoted post on X, ${when(q.time)}` }, when(q.time) || 'Open'))), q.text && said, media);
+    el('div', { className: 'who' }, ...author(q), q.id && el('span', { className: 'time' }, away(postUrl(q), { 'aria-label': `Open the quoted post on X, ${when(q.time)}` }, when(q.time) || 'Open'))), line, q.text && said, q.card && linkCard(q.card), media);
+    q.el = card; q.showKind = on => {
+      const k = on && q.text.trim() ? kindOf(q) : null, key = k && `${k.does} ${k.maybe} ${k.sounds} ${k.link}`; if (q.kindShown === key) return; q.kindShown = key;
+      const who = card.firstChild; who.querySelector('.does')?.remove(); if (k) who.append(labelIcon(q, k)); card.style.setProperty('--tone', k?.sounds ? `var(--${k.sounds})` : 'var(--dim)');
+    };
     new ResizeObserver(() => {
       if (card.classList.contains('open')) return;
-      const long = !!media || said.scrollHeight > said.clientHeight + 1; card.classList.toggle('long', long);
+      const long = !!(media && q.text) || said.scrollHeight > said.clientHeight + 1; card.classList.toggle('long', long);
       if (long) { card.tabIndex = 0; card.setAttribute('role', 'button'); card.setAttribute('aria-expanded', 'false'); }
     }).observe(said);
     return card;
@@ -1268,7 +1466,7 @@ if (!n.el) continue;
     if (n.missing) return el('div', { className: 'card gone' }, 'This post is not available.');
     return el('div', { className: 'card' },
       el('div', { className: 'who' }, ...author(n), el('span', { className: 'time' }, n.quote && 'Quote · ', away(postUrl(n), { 'aria-label': `Open the post on X, ${when(n.time)}` }, when(n.time) || 'Open'))),
-      n.text && el('div', { className: 'text' }, ...richText(n)),
+      ...(n.text ? textBox(n, 'text') : []), n.card && linkCard(n.card),
       n.media.length > 0 && mediaBox(n),
       n.quoted && quoteCard(n.quoted, n),
       makeFoot(n));
@@ -1281,7 +1479,7 @@ if (!n.el) continue;
   const notes = new Map(); // Post ID -> [{ from, to, text, note, images }]. The numbers are places in the text of the card.
   const isEmpty = x => !x.note.trim() && !x.images.length;
   const saveNotes = id => { const l = notes.get(id) || []; return saveDraft({ id: `note-${id}`, notes: l }, !l.length); }; // They are in the store of the drafts, which can hold pictures.
-  const textOf = n => n?.el?.querySelector(':scope > .text');
+  const textOf = n => n?.el?.querySelector(':scope > .text, :scope > .said');
   let jot = null; // The open note: { n, item, box, input }.
   function rangeOf(box, from, to) {
     const r = document.createRange(), walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let at = 0, started = false;
@@ -1366,6 +1564,19 @@ if (!n.el) continue;
   const samePicture = (a, b) => a === b || (a.size === b.size && a.type === b.type && a.lastModified === b.lastModified); // The browser gives new objects after a reload.
   function dropPicture(list, file) { const i = list.findIndex(f => samePicture(f, file)); if (i >= 0) list.splice(i, 1); return i >= 0; }
   function draftPictures(n, x, change) { for (const d of draftsOf(n)) if (findNote(d.draft.text, x)) { change(d.draft.images); saveDraft(d.draft); d.box?.showPics(); if (d.el) remeasure(d); } }
+  // A passage that a draft quotes gets its note back: for a draft from an older version, or a passage that the user typed.
+  function notesFromDraft(n) {
+    const p = postOf(n), box = !p?.draft && textOf(p); if (!box) return;
+    const t = n.draft.text, all = box.textContent; let fresh = false;
+    for (const m of t.matchAll(/^>.*(?:\n>.*)*/gm)) {
+      const said = m[0].replace(/^>[ \t]?/gm, '').trim(), from = said ? all.indexOf(said) : -1, to = from + said.length, list = notes.get(p.id) || [];
+      if (from < 0 || list.some(x => x.from < to && x.to > from)) continue;
+      const x = { from, to, text: said, note: '', images: [] }, f = findNote(t, x); if (!f) continue;
+      const end = t.slice(f.c).search(/\n\s*>|\s*$/); x.note = f.e > f.c ? t.slice(f.c, f.c + end) : ''; // All paragraphs up to the next passage.
+      notes.set(p.id, [...list, x]); fresh = true;
+    }
+    if (fresh) { saveNotes(p.id); paintNotes(); paintQuotes(); }
+  }
   // The start of a draft: the notes that no other draft has.
   function takeNotes(n) {
     closeJot();
@@ -1469,11 +1680,13 @@ if (!n.el) continue;
   const pastedPictures = e => [...e.clipboardData.files].filter(f => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
   let sending = false;
   async function restoreDrafts() {
-    try { // Version 8 kept the notes in localStorage. This moves them.
+    /*NOT FIREFOX*/
+    try { // Version 8 kept the notes in localStorage. This moves them. There was no version 8 for Firefox.
       const old = JSON.parse(localStorage.getItem('tweet-graph-notes') || '{}');
       for (const id of Object.keys(old)) if (nodes.has(id)) { notes.set(id, old[id].map(x => ({ images: [], ...x }))); await saveNotes(id); delete old[id]; }
       if (Object.keys(old).length) localStorage.setItem('tweet-graph-notes', JSON.stringify(old)); else localStorage.removeItem('tweet-graph-notes');
     } catch { /* storage is blocked */ }
+    /*END*/
     try { for (const d of await asPromise((await store('readonly', 'drafts')).index('root').getAll(rootId))) { if (d.notes) { const id = d.id.slice(5); if (!notes.has(id)) notes.set(id, d.notes); } else if (!drafts.has(d.id)) drafts.set(d.id, d); } } catch { /* nothing is saved */ }
     refresh();
   }
@@ -1518,13 +1731,140 @@ if (!n.el) continue;
     try { if (name) localStorage.setItem(key, name); else name = localStorage.getItem(key); } catch { /* storage is blocked */ }
     return { name: name || `@${handle}`, handle, avatar: known?.avatar || b?.querySelector('img')?.src || '' };
   }
+  // Fonts. Markdown makes the first ones: X shows its own bold and italic (Premium), and the others are sent as letters that look like another font.
+  // Those are letters of their own in Unicode, so they show in every app. For each font: the first capital, the first small letter and the first digit. A line through or below the text is a sign after each letter.
+  const FONTS = { Bold: [0x1d5d4, 0x1d5ee, 0x1d7ec], Italic: [0x1d608, 0x1d622], 'Bold italic': [0x1d63c, 0x1d656, 0x1d7ec], Underline: '\u0332', Strikethrough: '\u0336', Typewriter: [0x1d670, 0x1d68a, 0x1d7f6], 'Serif bold': [0x1d400, 0x1d41a, 0x1d7ce], 'Serif italic': [0x1d434, 0x1d44e], Script: [0x1d4d0, 0x1d4ea], Gothic: [0x1d56c, 0x1d586], Outline: [0x1d538, 0x1d552, 0x1d7d8], Circles: [0x24b6, 0x24d0] };
+  const HOLES = { 0x1d455: 'ℎ', 0x1d53a: 'ℂ', 0x1d53f: 'ℍ', 0x1d545: 'ℕ', 0x1d547: 'ℙ', 0x1d548: 'ℚ', 0x1d549: 'ℝ', 0x1d551: 'ℤ' }; // Unicode had these letters before the others.
+  const letters = t => t.replace(/[\u{1d400}-\u{1d7ff}ℎℂℍℕℙℚℝℤⒶ-ⓩ]/gu, c => c.normalize('NFKC'));
+  // A name, a tag or a link stays as it is, because X would not know it any more.
+  const dress = (text, name) => text.split(/((?:^|(?<=\s))[@#]\w+|https?:\/\/\S+)/).map((part, i) => {
+    if (i % 2) return part; const f = FONTS[name];
+    if (typeof f === 'string') return part.replaceAll(f, '').replace(/[^\n\u0336\u0332\ufe0f\u200d]/gu, c => c + f);
+    return letters(part).replace(/[A-Za-z0-9]/g, c => { const k = c < 'A' ? 2 : c < 'a' ? 0 : 1; if (!f[k]) return c; const at = f[k] + c.charCodeAt() - [65, 97, 48][k]; return HOLES[at] || String.fromCodePoint(at); });
+  }).join('');
+  // Markdown: a pattern, its name, and the length of the sign at each end. A sign opens only at the edge of a word, so snake_case stays as it is. Spans can be in each other.
+  const MARKDOWN = [[/`[^`\n]+`/y, 'Typewriter', 1], [/\*\*(?=\S)[^*\n]+?(?<=\S)\*\*/y, 'Bold', 2], [/~~(?=\S)[^~\n]+?(?<=\S)~~/y, 'Strikethrough', 2], [/__(?=\S)(?:[^_\n]|_[^_\n]+_)+?(?<=\S)__(?!\w)/y, 'Underline', 2], [/_(?=[^\s_])[^_\n]*?(?<=\S)_(?!\w)/y, 'Italic', 1], [/\*(?=[^\s*])[^*\n]*?(?<=\S)\*(?!\*)/y, 'Italic', 1]];
+  const SIGNS = { Bold: '**', Italic: '_', Underline: '__', Strikethrough: '~~', Typewriter: '`' };
+  // Cuts a text into strings and spans: { name, from, to, a, kids }. A line that quotes the post stays as it is.
+  function readMarkdown(text, at = 0, inside = false) {
+    const out = []; let plain = '', i = 0;
+    while (i < text.length) {
+      const start = !inside && (!i || text[i - 1] === '\n'); let hit = null;
+      if (start && text[i] === '>') { const z = text.indexOf('\n', i), line = text.slice(i, z < 0 ? undefined : z); plain += line; i += line.length; continue; }
+      const url = /https?:\/\/\S+|[@#]\w+/y; url.lastIndex = i; const whole = (!i || !/\w/.test(text[i - 1])) && url.exec(text)?.[0]; if (whole) { plain += whole; i += whole.length; continue; }
+      if (!i || !/\w/.test(text[i - 1])) for (const [re, name, a] of MARKDOWN) { re.lastIndex = i; const s = re.exec(text)?.[0]; if (!s) continue; const body = s.slice(a, -a); hit = { name, from: at + i, to: at + i + s.length, a, kids: name === 'Typewriter' ? [body] : readMarkdown(body, at + i + a, true) }; i += s.length; break; }
+      if (hit) { if (plain) out.push(plain); plain = ''; out.push(hit); } else plain += text[i++];
+    }
+    if (plain) out.push(plain); return out;
+  }
+  // The text without the signs, or with letters in place of them (`dressed`), as it goes to X. pasteRich() makes X's own bold and italic of those letters.
+  const plainText = (parts, dressed, on = []) => parts.map(p => {
+    if (typeof p !== 'string') return plainText(p.kids, dressed, [...on, p.name]); if (!dressed) return p;
+    const font = on.includes('Typewriter') ? 'Typewriter' : on.includes('Bold') ? on.includes('Italic') ? 'Bold italic' : 'Bold' : on.includes('Italic') ? 'Italic' : '';
+    return ['Underline', 'Strikethrough'].filter(x => on.includes(x)).reduce(dress, font ? dress(p, font) : p);
+  }).join('');
+  const forX = text => plainText(readMarkdown(text), true);
+
+  // A text field that draws its Markdown. It holds every character of the text, and hides the signs of a span while the caret is not in it or next to it. So a place in the text is one number.
+  // It has the names of a <textarea> that the graph uses: value, selectionStart, selectionEnd, setSelectionRange, placeholder, disabled, and the events input and change.
+  function richField(value, label) {
+    const box = el('div', { className: 'write', role: 'textbox', tabIndex: 0, 'aria-multiline': 'true', 'aria-label': label, spellcheck: true });
+    let text = '', spans = [], sel = [0, 0], composing = false, held = false, off = false, past = [], next = [], before = '';
+    const get = () => { const s = selection(); if (!s?.rangeCount || !box.contains(s.anchorNode) || !box.contains(s.focusNode)) return null; const r = s.getRangeAt(0), at = (n, k) => { const q = document.createRange(); q.setStart(box, 0); q.setEnd(n, k); return Math.min(text.length, q.toString().length); }; return [at(r.startContainer, r.startOffset), at(r.endContainer, r.endOffset)]; };
+    const spot = at => { const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let sum = 0, last = null; for (let t = w.nextNode(); t; t = w.nextNode()) { if (at <= sum + t.length && !(at === sum + t.length && t.data === '\n')) return [t, at - sum]; sum += t.length; last = t; } return last && !text.endsWith('\n') ? [last, last.length] : [box, last ? box.childNodes.length - 1 : 0]; };
+    const reveal = () => { for (const s of spans) s.node.classList.toggle('open', shadow.activeElement === box && sel.some(x => x >= s.from && x <= s.to)); };
+    const choose = (a, z = a) => { sel = [a, z]; reveal(); if (shadow.activeElement === box) selection().setBaseAndExtent(...spot(a), ...spot(z)); }; // First the signs, and then the caret: the browser moves a caret out of text that does not show.
+    const draw = () => {
+      spans = []; const lines = t => t.split(/(\n)/).filter(Boolean);
+      const make = parts => parts.flatMap(p => { if (typeof p === 'string') return lines(p); const sign = SIGNS[p.name], from = text.slice(p.from, p.from + p.a), node = el('span', { className: `md ${p.name.toLowerCase()}` }, el('i', { className: 'sign' }, from), ...make(p.kids), el('i', { className: 'sign' }, text.slice(p.to - p.a, p.to))); spans.push({ ...p, sign, node }); return node; });
+      box.replaceChildren(...make(readMarkdown(text)), ...(text.endsWith('\n') ? [el('br')] : [])); box.classList.toggle('empty', !text);
+    };
+    const tell = () => box.dispatchEvent(new Event('input'));
+    // `kind`: letters that are typed in a short time are one step of the undo, up to a space.
+    const put = (t, a, z = a, kind = '') => {
+      const top = past.at(-1), now = performance.now(), same = t === text;
+      if (!same) { if (kind && top?.kind === kind && now - top.at < 700 && !/\s/.test(t[a - 1] || '')) top.at = now; else { past.push({ text, sel, kind, at: now }); if (past.length > 200) past.shift(); } next = []; }
+      text = t; draw(); choose(a, z); if (!same) tell();
+    };
+    const travel = (from, to) => { const x = from.pop(); if (!x) return; to.push({ text, sel, at: 0 }); text = x.text; draw(); choose(...x.sel); tell(); };
+    const write = (x, kind, [a, z] = sel) => put(text.slice(0, a) + x + text.slice(z), a + x.length, undefined, kind);
+    const read = () => { const s = get() || sel, t = box.textContent; if (composing) { if (t !== text) { text = t; box.classList.toggle('empty', !t); tell(); } } else put(t, ...s); };
+    box.addEventListener('beforeinput', e => {
+      if (off) { e.preventDefault(); return; } if (composing || e.isComposing || !e.cancelable) return; // The event "input" then reads what the browser did.
+      const type = e.inputType; sel = get() || sel; const [a, z] = sel; e.preventDefault();
+      if (type === 'insertText') write(e.data || '', 'type');
+      else if (type === 'insertReplacementText' || type === 'insertFromPaste' || type === 'insertFromDrop') { const r = type === 'insertReplacementText' && e.getTargetRanges()[0]; if (r) { selection().setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset); sel = get() || sel; } write((e.data ?? e.dataTransfer?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n')); }
+      else if (type === 'insertParagraph' || type === 'insertLineBreak') write('\n');
+      else if (type === 'historyUndo') travel(past, next); else if (type === 'historyRedo') travel(next, past);
+      else if (/^delete/.test(type)) {
+        const back = /Backward/.test(type); let from = a, to = z;
+        if (a === z && /^deleteContent/.test(type)) { const l = [...new Intl.Segmenter().segment(back ? text.slice(Math.max(0, a - 40), a) : text.slice(a, a + 40))].at(back ? -1 : 0)?.segment.length || 0; if (back) from -= l; else to += l; }
+        else if (a === z) { selection().modify('extend', back ? 'backward' : 'forward', /Word/.test(type) ? 'word' : 'lineboundary'); [from, to] = get() || sel; }
+        put(text.slice(0, from) + text.slice(to), from, from, 'delete');
+      }
+    });
+    box.addEventListener('input', e => { if (e.isTrusted) { e.stopImmediatePropagation(); read(); } }); box.addEventListener('compositionstart', () => { composing = true; }); box.addEventListener('compositionend', () => { composing = false; read(); });
+    for (const type of ['copy', 'cut']) box.addEventListener(type, e => { const [a, z] = get() || sel; if (a === z) return; e.preventDefault(); e.clipboardData.setData('text/plain', text.slice(a, z)); if (type === 'cut' && !off) put(text.slice(0, a) + text.slice(z), a); });
+    box.addEventListener('keydown', e => {
+      const k = e.key.toLowerCase();
+      // The browser's arrows go over hidden signs, so left and right count on the text.
+      if (!composing && /^arrow(left|right)$/.test(k) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const s = selection(), g = get(); if (!g) return; sel = g; const back = k === 'arrowleft'; if (!e.shiftKey && g[0] !== g[1]) return;
+        const q = document.createRange(); q.setStart(box, 0); q.setEnd(s.focusNode, s.focusOffset); const at = Math.min(text.length, q.toString().length), l = [...new Intl.Segmenter().segment(back ? text.slice(Math.max(0, at - 40), at) : text.slice(at, at + 40))].at(back ? -1 : 0)?.segment.length || 0, to = back ? at - l : at + l;
+        e.preventDefault(); if (e.shiftKey) s.extend(...spot(to)); else choose(to); return;
+      }
+      if (composing || !(e.metaKey || e.ctrlKey) || e.altKey || off) return; const f = { b: 'Bold', i: 'Italic', u: 'Underline', e: 'Typewriter', x: e.shiftKey && 'Strikethrough' }[k];
+      if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) travel(next, past); else travel(past, next); } else if (k === 'a') { e.preventDefault(); choose(0, text.length); } else if (f) { e.preventDefault(); box.setFont(f); }
+    });
+    // During a press, the signs wait for the release. The words would move under the pointer.
+    const follow = () => { if (!box.isConnected) { document.removeEventListener('selectionchange', follow); return; } const s = !composing && shadow.activeElement === box && get(); if (!s || (s[0] === sel[0] && s[1] === sel[1])) return; sel = s; if (!held) reveal(); };
+    box.addEventListener('pointerdown', () => { held = true; window.addEventListener('pointerup', () => setTimeout(() => { held = false; const s = get(); if (s) { sel = s; reveal(); } }), { once: true }); });
+    box.addEventListener('focus', () => { before = text; document.addEventListener('selectionchange', follow); setTimeout(() => { const s = get(); if (s && !held) sel = s; if (!held) reveal(); }); });
+    box.addEventListener('blur', () => { document.removeEventListener('selectionchange', follow); reveal(); if (before !== text) box.dispatchEvent(new Event('change')); });
+    // Works on the marked text, or on the word at the caret. The same font a second time takes it away, and Regular takes all fonts away.
+    box.setFont = name => {
+      box.focus({ preventScroll: true }); let [a, z] = sel; const word = c => /[^\s]/.test(c || ''); const list = name === 'Bold italic' ? ['Bold', 'Italic'] : [name];
+      if (a === z && SIGNS[list[0]]) {
+        const s = spans.filter(s => list.includes(s.name) && a >= s.from && a <= s.to), sign = list.map(x => SIGNS[x]).join(''), end = [...sign].reverse().join('');
+        if (!s.length && text.slice(a - sign.length, a) === sign && text.startsWith(end, a)) { put(text.slice(0, a - sign.length) + text.slice(a + end.length), a - sign.length); return; }
+        if (s.length && a === s[0].to - s[0].a) { choose(s[0].to); return; } // At the end of the words: go out of the span.
+        if (!s.length && !word(text[a - 1]) && !word(text[a])) { put(text.slice(0, a) + sign + end + text.slice(a), a + sign.length); return; }
+      }
+      if (a === z) { while (word(text[a - 1])) a--; while (word(text[z])) z++; } while (a < z && !word(text[a])) a++; while (z > a && !word(text[z - 1])) z--; if (a === z) return;
+      if (name === 'Regular') { for (const s of spans) if (s.from < z && s.to > a) { a = Math.min(a, s.from); z = Math.max(z, s.to); } const t = letters(plainText(readMarkdown(text.slice(a, z), 0, true))).replace(/[\u0336\u0332]/g, ''); put(text.slice(0, a) + t + text.slice(z), a, a + t.length); return; }
+      if (!SIGNS[list[0]]) { const said = text.slice(a, z), now = dress(said, name), t = now === said ? letters(said) : now; put(text.slice(0, a) + t + text.slice(z), a, a + t.length); return; }
+      const around = x => spans.find(s => s.name === x && s.from <= a && s.to >= z), off = list.every(around);
+      for (const x of list) {
+        const m = SIGNS[x], k = m.length, on = off && around(x);
+        if (on) { const s = on; put(text.slice(0, s.from) + text.slice(s.from + s.a, s.to - s.a) + text.slice(s.to), Math.max(s.from, a - s.a), Math.min(s.to - 2 * s.a, Math.max(s.from, z - s.a))); [a, z] = sel; continue; }
+        if (around(x)) continue;
+        // Each line gets its own signs, and a quoted line gets none.
+        let out = '', from = null, at = a; for (const line of text.slice(a, z).split(/(\n)/)) { const quoted = text[text.lastIndexOf('\n', at - 1) + 1] === '>', body = line.trim(), i = line.indexOf(body); at += line.length; if (!body || quoted) { out += line; continue; } out += line.slice(0, i) + m; from ??= a + out.length; out += body + m + line.slice(i + body.length); }
+        if (from === null) return; const end = a + out.length - (out.endsWith(m) ? k : 0); put(text.slice(0, a) + out + text.slice(z), from, end); [a, z] = sel;
+      }
+    };
+    Object.defineProperties(box, {
+      value: { get: () => text, set: t => { if (t === text) return; text = t; past = []; next = []; draw(); sel = sel.map(x => Math.min(x, t.length)); if (shadow.activeElement === box) choose(...sel); } },
+      selectionStart: { get: () => (get() || sel)[0] }, selectionEnd: { get: () => (get() || sel)[1] },
+      placeholder: { get: () => box.dataset.hint, set: t => { box.dataset.hint = t; } }, disabled: { get: () => off, set: x => { off = x; box.contentEditable = x ? 'false' : 'plaintext-only'; } },
+    });
+    box.setSelectionRange = choose; box.disabled = false; text = value; draw(); return box;
+  }
+  function openFonts(input, button) {
+    const again = menu?.from === button; closeMenu(); if (again) return;
+    const keys = { Bold: '⌘B', Italic: '⌘I', Underline: '⌘U', Strikethrough: '⌘⇧X', Typewriter: '⌘E' }, look = { Regular: 'Regular', Bold: el('b', {}, 'Bold'), Italic: el('em', {}, 'Italic'), 'Bold italic': el('b', {}, el('em', {}, 'Bold italic')), Underline: el('u', {}, 'Underline'), Strikethrough: el('s', {}, 'Strikethrough'), Typewriter: el('code', {}, 'Typewriter') };
+    menu = el('div', { className: 'menu fonts', role: 'menu', 'aria-label': 'Font', onpointerdown: e => e.preventDefault() }, ...['Regular', ...Object.keys(FONTS)].map(name => el('button', { role: 'menuitem', 'aria-label': name, onclick: () => { closeMenu(); input.setFont(name); } }, look[name] || dress(name, name), keys[name] && el('i', {}, keys[name]))));
+    menu.from = button; pane.append(menu); const p = pane.getBoundingClientRect(), b = button.closest('.card').getBoundingClientRect(), right = b.right - p.left + 8, left = b.left - p.left - menu.offsetWidth - 8; // Beside the card, so that the text stays free.
+    menu.style.left = `${right + menu.offsetWidth < p.width - 8 || left < 8 ? Math.min(right, p.width - menu.offsetWidth - 8) : left}px`; menu.style.top = `${Math.max(view.offsetTop + 8, Math.min(b.top - p.top, p.height - menu.offsetHeight - 8))}px`;
+  }
   function makeDraft(n) {
     const d = n.draft;
-    const input = el('textarea', { rows: 3, value: d.text, 'aria-label': 'Your reply' });
+    const input = richField(d.text, 'Your reply');
     const pics = el('div', { className: 'pics' }), note = el('div', { className: 'note', role: 'status', hidden: true });
     const go = el('button', { className: 'go', onclick: () => post(false) }, 'Post');
     const all = el('button', { onclick: () => post(true) });
     const more = el('button', { onclick: () => reply(n) }, icon('plus'), 'Add');
+    const font = el('button', { className: 'aa', 'aria-label': 'Font', 'aria-haspopup': 'menu', onpointerdown: e => e.preventDefault(), onclick: () => openFonts(input, font) }, icon('type'));
     const discard = el('button', { onclick: () => {
       // A second press confirms, so that one wrong press does not lose a text.
       if ((d.text.trim() || d.images.length) && discard.textContent === 'Discard') { discard.textContent = 'Discard it?'; setTimeout(() => { discard.textContent = 'Discard'; }, 4000); return; }
@@ -1533,7 +1873,7 @@ if (!n.el) continue;
     const me = myself();
     const title = me ? [...author(me), el('span', { className: 'time' }, d.quote ? 'Quote draft' : 'Draft')] : [el('span', { className: 'tag' }, 'Draft')];
     const quoted = d.quote && nodes.get(n.parent);
-    const box = el('div', { className: 'box' }, input, pics, quoted && quoteCard(quoted, n), note, el('div', { className: 'row' }, more, discard, all, go));
+    const box = el('div', { className: 'box' }, input, pics, quoted && quoteCard(quoted, n), note, el('div', { className: 'row' }, more, font, discard, all, go));
     box.input = input;
     n.box = box;
     n.buttons = () => {
@@ -1556,12 +1896,13 @@ if (!n.el) continue;
     // The label of the draft changes while the user writes.
     n.showLabel = () => {
       n.el?.querySelector(':scope > .who > .does')?.remove(); if (!n.el || !kindsOn || !handNet || !d.text.trim()) { n.el?.classList.remove('tone'); return; }
-      const r = handNet(wordsOf(n)), k = { does: r.known ? r.act : null, sounds: r.felt ? r.tone : null }; n.el.classList.toggle('tone', !!k.sounds); if (k.sounds) n.el.style.setProperty('--tone', `var(--${k.sounds})`);
-      if (k.does) n.el.querySelector(':scope > .who').append(labelIcon(n, k));
+      const r = handNet(wordsOf(n)), k = guess(r); n.el.classList.toggle('tone', !!k.sounds); if (k.sounds) n.el.style.setProperty('--tone', `var(--${k.sounds})`);
+      n.el.querySelector(':scope > .who').append(labelIcon(n, k));
     };
     let timer = 0;
     input.addEventListener('input', () => { d.text = input.value; readDraft(n); paintQuotes(); clearTimeout(timer); timer = setTimeout(() => drafts.has(d.id) && saveDraft(d), 300); resize(); clearTimeout(reading); reading = setTimeout(n.showLabel, 250); });
     let reading = 0;
+    input.addEventListener('change', () => notesFromDraft(n)); // The user left the draft.
     input.addEventListener('paste', e => {
       const files = pastedPictures(e);
       if (!files.length) return;
@@ -1572,6 +1913,7 @@ if (!n.el) continue;
     });
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !go.hidden) { e.preventDefault(); post(false); }
+      if (e.key === 'Escape' && menu) { e.stopPropagation(); closeMenu(); return; }
       if (e.key === 'Escape') { e.stopPropagation(); pane.focus({ preventScroll: true }); }
     });
     showPics(); box.showPics = showPics;
@@ -1587,7 +1929,7 @@ if (!n.el) continue;
       for (const [i, x] of list.entries()) {
         x.say(list.length > 1 ? `Posting ${i + 1} of ${list.length}…` : 'Posting…');
         let sent = null, problem = '';
-        try { sent = await sendReply(x.parent, x.draft.text.trim(), x.draft.images, x.draft.quote ? nodes.get(x.parent)?.handle || '?' : null); } catch (e) { problem = e.message; }
+        try { sent = await sendReply(x.parent, forX(x.draft.text.trim()), x.draft.images, x.draft.quote ? nodes.get(x.parent)?.handle || '?' : null); } catch (e) { problem = e.message; }
         // Stops at the first problem. The later drafts stay as they are.
         if (!sent) { sending = false; refresh(); x.say(problem); if (!closed) x.box.input.focus({ preventScroll: true }); return; }
         const up = nodes.get(x.parent);
@@ -1603,7 +1945,7 @@ if (!n.el) continue;
       sending = false; refresh();
     }
   }
-  function remeasure(n) { if (n.el) n.h = measure(n); refresh(); }
+  function remeasure(n) { if (n.el) n.h = measure(n); refresh(n); } // The post stays in its place on the screen.
 
   // Only one task at a time can move X's page behind the graph. Each one returns the page to the first post.
   let working = 0, pageQueue = Promise.resolve(), replyWaits = false;
@@ -1703,6 +2045,38 @@ if (!n.el) continue;
   // X's own composer sends the reply, behind the graph. So X's code applies its own checks and limits.
   // One call presses X's Reply button at most once, and never tries again.
   // For a quote, `quoteOf` is the handle of the quoted author.
+  // The letters of Bold and Italic become X's own bold and italic, which X offers with Premium. X takes no formatting from a paste, only from its own keys.
+  // Returns false when X does not take them. Then the text stands in the form with the letters, which look the same.
+  async function pasteRich(box, text, paste, took) {
+    const lines = text.split('\n').map(line => {
+      let out = ''; const runs = [];
+      for (const c of line) {
+        const p = c.codePointAt(), b = (p >= 0x1d5d4 && p < 0x1d608) || (p >= 0x1d63c && p < 0x1d670) || (p >= 0x1d7ec && p < 0x1d7f6), i = p >= 0x1d608 && p < 0x1d670, last = runs.at(-1), from = out.length; out += b || i ? c.normalize('NFKC') : c; if (!b && !i) continue;
+        // One run also goes over the spaces and signs between two words of the same kind.
+        if (last && last.b === b && last.i === i && !/[\p{L}\p{N}]/u.test(out.slice(last.z, from))) last.z = out.length; else runs.push({ a: from, z: out.length, b, i });
+      }
+      return { out, runs };
+    });
+    if (!lines.some(l => l.runs.length)) return false;
+    const plain = lines.map(l => l.out).join('\n'), tell = async () => { document.dispatchEvent(new Event('selectionchange')); box.dispatchEvent(new Event('select', { bubbles: true })); await sleep(60); };
+    const blocks = () => [...box.querySelectorAll('[data-block=true]')], isRich = (block, r) => {
+      const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT); let at = 0;
+      for (let t = walk.nextNode(); t; at += t.length, t = walk.nextNode()) { if (at + t.length <= r.a || at >= r.z) continue; const css = getComputedStyle(t.parentElement); if ((css.fontWeight >= 600) !== r.b || (css.fontStyle === 'italic') !== r.i) return false; }
+      return true;
+    };
+    paste(data => data.setData('text/plain', plain));
+    if (await took(plain)) {
+      let good = true;
+      for (const [k, l] of lines.entries()) for (const r of l.runs) for (const key of [r.b && 'b', r.i && 'i'].filter(Boolean)) {
+        const range = good && blocks()[k] && rangeOf(blocks()[k], r.a, r.z); if (!range) { good = false; continue; }
+        box.focus({ preventScroll: true }); getSelection().setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset); await tell();
+        const code = key.toUpperCase().charCodeAt(), mac = /Mac/.test(navigator.platform); box.dispatchEvent(new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, keyCode: code, which: code, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true })); await sleep(80);
+      }
+      if (good && await took(plain) && lines.every((l, k) => l.runs.every(r => isRich(blocks()[k], r)))) return true;
+    }
+    box.focus({ preventScroll: true }); getSelection().selectAllChildren(box); await tell(); paste(data => data.setData('text/plain', text));
+    return took(text);
+  }
   async function sendReply(id, text, images = [], quoteOf = null) {
     replyWaits = true;
     return withPage(async start => {
@@ -1758,8 +2132,9 @@ if (!n.el) continue;
           await sleep(200);
         }
         const paste = fill => { const data = new DataTransfer(); fill(data); box.focus({ preventScroll: true }); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return data; };
-        if (text) paste(data => data.setData('text/plain', text));
-        const same = await until(() => written() === text.replace(/\u00a0/g, ' '), 3000);
+        const took = t => until(() => written() === t.replace(/\u00a0/g, ' '), 3000); let same = false;
+        same = await pasteRich(box, text, paste, took);
+        if (!same) { if (text) paste(data => data.setData('text/plain', text)); same = await took(text); }
         if (!same) throw new Error('X did not take the text correctly. Nothing was sent.');
         if (images.length) {
           const before = pictures(), files = new DataTransfer(); images.forEach((f, i) => files.items.add(new File([f], f.name || `picture-${i + 1}.${f.type.split('/')[1]}`, { type: f.type })));
@@ -1894,6 +2269,8 @@ if (!n.el) continue;
     for (let i = 0; i < whole.length; i++) whole.push(...whole[i].children);
     const stay = new Set(whole); // The layout sees only the posts that stay. The loader needs all of them, so their lists come back below.
     if (filtering() && !fade) for (let i = whole.length - 1; i > 0; i--) { const n = whole[i]; if (!(n.draft || n.mine || (isPost(n) && fits(n)) || n.children.some(c => stay.has(c)))) stay.delete(n); }
+    // A closed branch: only the drafts of its first post stay. A filter also looks into closed branches.
+    if (!filtering()) for (const n of whole) if (folded.has(n.id) || !stay.has(n)) for (const c of n.children) if (!c.draft || !stay.has(n)) stay.delete(c);
     for (const n of nodes.values()) { n.off = !stay.has(n); if (n.el) n.el.hidden = n.off; if (n.children.some(c => !stay.has(c))) { children.set(n, n.children); n.children = n.children.filter(c => stay.has(c)); } }
     const anchor = keep?.el ? keep : anchorNode(), ax = anchor?.x, ay = anchor?.y;
     const fresh = [];
@@ -1920,23 +2297,39 @@ if (!n.el) continue;
     if (fresh.length < 300) for (const n of fresh) n.el.classList.add('new');
     // The deepest conversation is on the left, and single replies are on the right. Equal depths keep X's order.
     const depth = new Map();
-    for (const n of [...live].reverse()) depth.set(n, 1 + Math.max(0, ...n.children.map(c => c.draft ? 0 : depth.get(c) || 0))); // A draft does not change the order.
+    for (const n of [...live].reverse()) depth.set(n, isShut(n) ? n.deep || 2 : n.deep = 1 + Math.max(0, ...n.children.map(c => c.draft ? 0 : depth.get(c) || 0))); // A draft does not change the order.
     for (const n of live) n.children.sort((a, b) => !!a.quote - !!b.quote || depth.get(b) - depth.get(a));
     place(root);
     for (const [n, all] of children) n.children = [...n.children, ...all.filter(c => c.off)];
+    for (const n of live) paintStack(n);
     shown = [...live];
     if (!camera.set) { camera.s = 1; camera.x = view.clientWidth / 2 - root.x - W / 2; camera.y = 30; camera.set = true; }
     else if (anchor && live.has(anchor)) { camera.x -= (anchor.x - ax) * camera.s; camera.y -= (anchor.y - ay) * camera.s; }
     for (const n of live) setPlace(n);
     recheck = true;
     paintCamera();
+    for (const n of live) if (n.draft && !n.read && textOf(postOf(n))) { n.read = true; notesFromDraft(n); }
     paintKinds(); drawEdges(); paintMarks(); paintNotes(); paintQuotes(); paintNew(); if (search.value) runSearch(null); applyCamera();
+  }
+
+  // ---------- Closed branches ----------
+  // A double click on the head of a post hides the replies below it, or shows them again. Edges of cards below the post show how many: 1 for up to 3 posts, 2 for up to 10, then 50 and 200.
+  const folded = new Set(), isShut = n => folded.has(n.id) && !filtering() && n.children.some(c => !c.draft);
+  const below = n => n.children.reduce((k, c) => c.draft ? k : k + isPost(c) + below(c), 0);
+  function fold(n) {
+    if (!n.children.some(c => !c.draft)) return false;
+    if (!folded.delete(n.id)) folded.add(n.id); const old = places(); refresh(n); for (const x of shown) if (!old.has(x)) old.set(x, [n.x, n.y]); slide(old, n); return true;
+  }
+  function paintStack(n) {
+    const k = isShut(n) ? below(n) : 0, deep = k ? 1 + [3, 10, 50, 200].filter(x => k > x).length : 0; if (n.stacked === k && (!k || n.el.contains(n.stack))) return;
+    n.stacked = k; n.stack?.remove(); n.stack = null; if (!k) return;
+    n.stack = el('div', { className: 'stack' }, ...Array.from({ length: deep }, (_, i) => { const e = el('i'); e.style.cssText = `top: ${i * 5}px; left: ${(i + 1) * 4}px; right: ${(i + 1) * 4}px; z-index: ${-1 - i}`; return e; }), el('button', { 'aria-label': `Show the ${k} replies`, onclick: () => fold(n) }, `+${k.toLocaleString()}`)); n.stack.lastChild.style.top = `${deep * 5 + 4}px`; n.el.append(n.stack);
   }
 
   // Spreads many single replies in arcs below their post. One row of 50 replies would be 15,000px wide.
   // Each row has one card more than the row above, so the line to a card comes through a gap in that row.
   function units(n) {
-    const single = c => !c.draft && !c.mine && c.children.every(d => d.draft); // Drafts and the user's own replies stay next to their post.
+    const single = c => !c.draft && !c.mine && !isShut(c) && c.children.every(d => d.draft); // Drafts and the user's own replies stay next to their post.
     const own = n.children.filter(c => !single(c)).map(node => ({ node }));
     // A few single replies stand in a row, and a click or a draft does not change their order.
     // With more, the selected one and those with a draft leave the arcs, because their lines need the space below the post.
@@ -2037,6 +2430,7 @@ else placeFan(u, top);
   function drawEdges() {
     let d = '', q = '', f = ''; const some = filtering();
     for (const n of shown) for (const c of n.children) if (!c.el || c.off) continue; else if (some && isPost(c) && !fits(c)) f += edge(n, c); else if (c.quote) q += edge(n, c); else d += edge(n, c);
+    if (trip) for (const x of trip.lines) x.setAttribute('d', edge(trip.p, trip.n));
     allEdges.setAttribute('d', d); fadedEdges.setAttribute('d', f); quoteEdges.setAttribute('d', q);
     drawPath();
   }
@@ -2063,7 +2457,11 @@ else placeFan(u, top);
   const MARGIN = 500, checked = { x: 1e9, y: 0, s: 1 }; let recheck = true;
   const viewBox = m => ({ l: (-m - camera.x) / camera.s, t: (-m - camera.y) / camera.s, r: (view.clientWidth + m - camera.x) / camera.s, b: (view.clientHeight + m - camera.y) / camera.s });
   const isOut = (n, v) => n.x > v.r || n.x + W < v.l || n.y > v.b || n.y + n.h < v.t;
+  // GIFs play only near enough to see them and inside the view, and new ones start when the view stands still. Sixteen small ones at once halved the frame rate.
+  let gifs = 0;
+  function playGifs() { gifs = 0; inkSoon(); const v = viewBox(0); for (const n of shown) if (n.media.some(m => m.gif)) for (const g of n.el.querySelectorAll('.gif')) g.sync(camera.s >= 0.5 && !isOut(n, v)); }
   function applyCamera() {
+    clearTimeout(gifs); gifs = setTimeout(() => closed || playGifs(), 150);
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
@@ -2075,7 +2473,7 @@ else placeFan(u, top);
       recheck = false; Object.assign(checked, camera); const v = viewBox(MARGIN);
       for (const n of shown) {
         const out = !n.box && isOut(n, v);
-        if (out !== n.out) { n.out = out; if (!out) setPlace(n); n.el.style.visibility = out ? 'hidden' : ''; n.el.style.contentVisibility = out ? 'hidden' : ''; if (n.media.some(m => m.gif)) for (const g of n.el.querySelectorAll('.gif')) g.sync(!out); }
+        if (out !== n.out) { n.out = out; if (!out) setPlace(n); n.el.style.visibility = out ? 'hidden' : ''; n.el.style.contentVisibility = out ? 'hidden' : ''; }
       }
     });
   }
@@ -2092,12 +2490,12 @@ else placeFan(u, top);
     const s = Math.min(2.5, Math.max(0.03, camera.s * f)), k = s / camera.s;
     camera.x = px - (px - camera.x) * k; camera.y = py - (py - camera.y) * k; camera.s = s; applyCamera();
   }
-  function fit() {
+  function fit(smooth) {
     if (!shown.length) return;
     let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
     for (const n of shown) { l = Math.min(l, n.x); r = Math.max(r, n.x + W); t = Math.min(t, n.y); b = Math.max(b, n.y + n.h); }
-    camera.s = Math.max(0.03, Math.min(1, (view.clientWidth - 60) / (r - l), (view.clientHeight - 60) / (b - t)));
-    camera.x = (view.clientWidth - (l + r) * camera.s) / 2; camera.y = 30 - t * camera.s; applyCamera();
+    const s = Math.max(0.03, Math.min(1, (view.clientWidth - 60) / (r - l), (view.clientHeight - 60) / (b - t))), to = { s, x: (view.clientWidth - (l + r) * s) / 2, y: 30 - t * s };
+    if (smooth) flyTo(to); else { Object.assign(camera, to); applyCamera(); }
   }
   // Moves the view only as far as needed to show the whole card.
   function reveal(n) {
@@ -2116,7 +2514,7 @@ else placeFan(u, top);
   function select(id, move = true) {
     nodes.get(selected)?.el?.classList.remove('on');
     selected = lineEnd = id;
-    const n = nodes.get(id);
+    const n = nodes.get(id); let opened = false; for (let p = n && nodes.get(n.parent); p; p = p.id === rootId ? null : nodes.get(p.parent)) opened = folded.delete(p.id) || opened; if (opened) refresh(); // A step to a post in a closed branch opens it.
     n?.el?.classList.add('on'); if (n?.fresh) { n.fresh = false; paintNew(); }
     const next = findLine();
     if (n?.el && shown.includes(n) && (next.size !== line.size || [...next].some(x => !line.has(x)))) {
@@ -2127,6 +2525,12 @@ else placeFan(u, top);
     }
     drawPath(); paintQuotes();
     if (n && move) center(n);
+  }
+
+  // Nothing is selected, and the posts stand as if the first post was. The first post stays in its place, or the last selected one when the first is outside the view.
+  function unselect(smooth) {
+    const root = nodes.get(rootId), n = nodes.get(selected), old = places(); if (!root) return; n?.el?.classList.remove('on'); selected = clicked = newDraft = null; if (byHandle) showAuthor(null);
+    const at = n && !n.off && isOut(root, viewBox(0)) ? n : root; lineEnd = rootId; refresh(at); if (smooth) slide(old, at);
   }
 
   // The new replies: the word New and a green border on each card, and a button that dims all other posts. While it is on, a reply that the user selects stays bright.
@@ -2214,10 +2618,24 @@ else placeFan(u, top);
     if (space || !e.target.closest('a')) e.preventDefault();
   });
   back.addEventListener('pointerdown', e => { if (jot && !e.composedPath().includes(jot.box)) closeJot(); }, true);
-  back.addEventListener('pointerdown', e => { if (menu && !e.composedPath().includes(menu) && !e.target.closest('.repost,.share,.foot .quote') && !e.composedPath().includes(copyBtn) && !e.composedPath().includes(peopleBtn) && !e.composedPath().includes(filterBtn)) closeMenu(); }, true);
+  back.addEventListener('pointerdown', e => { if (menu && !e.composedPath().includes(menu) && !e.target.closest('.repost,.share,.foot .quote,.aa,.paint') && !e.composedPath().includes(copyBtn) && !e.composedPath().includes(peopleBtn) && !e.composedPath().includes(filterBtn)) closeMenu(); }, true);
   // With a selection, a right click anywhere in the graph opens its menu. Without one, the browser's own menu opens.
   view.addEventListener('contextmenu', e => { if (!pickedPosts().length || e.target.closest('.box')) return; e.preventDefault(); openPickedMenu(e); });
+  // The tooltip of a name or an icon stands above the graph, not in the card: so nothing in the card can move.
+  const tipEl = el('div', { className: 'tip', hidden: true }); pane.append(tipEl);
+  view.addEventListener('pointerover', e => {
+    const b = !e.buttons && e.pointerType !== 'touch' && e.target.closest('.does, .name'); tipEl.hidden = !b; if (!b) return;
+    tipEl.textContent = b.dataset.tip || b.dataset.handle; const r = b.getBoundingClientRect(), p = pane.getBoundingClientRect(); tipEl.style.left = `${Math.max(4, b.dataset.tip ? r.right - p.left - tipEl.offsetWidth : r.left - p.left)}px`; tipEl.style.top = `${r.top - p.top - tipEl.offsetHeight - 6}px`;
+  });
+  for (const type of ['pointerleave', 'pointerdown', 'wheel']) view.addEventListener(type, () => { tipEl.hidden = true; }, { capture: true, passive: true });
   view.addEventListener('dragstart', e => e.preventDefault());
+  // A double click zooms to the post. The browser has marked a word then, and no note may start with it.
+  view.addEventListener('dblclick', e => {
+    const card = !e.shiftKey && !e.target.closest('a,button:not(.name),video,.box,.menu') && e.target.closest('.card'), n = card && shown.find(x => x.el === card); if (!n) return;
+    selection()?.removeAllRanges(); closeJot(); if (e.target.closest('.card > .who') && fold(n)) return;
+    if (home) home.from = null; endGlide?.();
+    const s = Math.max(0.5, Math.min(1.25, (view.clientHeight - 80) / n.h, (view.clientWidth - 40) / W)); flyTo({ s, x: view.clientWidth / 2 - (n.x + W / 2) * s, y: view.clientHeight / 2 - (n.y + n.h / 2) * s });
+  });
   const onMove = e => {
     const last = pointers.get(e.pointerId); if (!last) return;
     pointers.set(e.pointerId, e);
@@ -2285,16 +2703,17 @@ else placeFan(u, top);
   // After a mouse click on the bar, the keys go to the graph again. Otherwise Space would press the same button.
   back.addEventListener('click', e => { if (e.detail && e.target.closest('.bar button')) pane.focus({ preventScroll: true }); });
   back.addEventListener('keydown', e => {
-    const typing = e.composedPath()[0].matches('input,textarea');
+    const typing = e.composedPath()[0].matches('input,textarea,.write');
     if (e.key === ' ' && !typing && !e.composedPath()[0].closest('button,video')) { e.preventDefault(); holdSpace(true); return; }
     if (preview) { previewKey(e); return; }
     if (e.key === 'Escape' && marquee) { endMarquee(true); moved = true; pointers.clear(); view.classList.remove('drag'); return; }
     if (e.key === 'Escape' && jot) { closeJot(); pane.focus({ preventScroll: true }); }
     else if (e.key === 'Escape' && menu) { closeMenu(); pane.focus({ preventScroll: true }); }
-    else if (e.key === 'Escape') { // Escape takes away the newest filter, and a fast second one all of them. It never closes the graph.
+    else if (e.key === 'Escape') { // Escape takes away the newest filter, and a fast second one all of them. Then it takes away the mark of an author and the selected post, and at last it shows the whole graph. It never closes the graph.
       const fast = performance.now() - lastEscape < 350; lastEscape = 0;
-      if (picked.size) clearPicked(); else if (byHandle) showAuthor(null);
+      if (picked.size) clearPicked();
       else if (search.value || order.length) { lastEscape = performance.now(); clearFilters(fast ? Object.keys(CLEAR) : typing && search.value || !order.length ? ['search'] : order.slice(-1)); }
+      else { const any = byHandle || selected; unselect(any); if (!any) fit(true); }
     }
     else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const pan = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
@@ -2305,8 +2724,14 @@ else placeFan(u, top);
       else if (e.key === '0') fit();
     }
   });
+  // The focus can be on X's page, for example after a button has gone. Then X would get the keys, and Escape could leave the thread.
+  const onPageKey = e => {
+    if (host.inert || e.metaKey || e.ctrlKey || e.composedPath().includes(host)) return; // X's window for chats needs its keys.
+    e.preventDefault(); e.stopImmediatePropagation(); pane.focus({ preventScroll: true }); if (e.type === 'keydown') pane.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, composed: true }));
+  };
+  const KEYS = ['keydown', 'keypress', 'keyup'];
   // X has one-key shortcuts, for example N for a new post. They must not start while the graph is open.
-  for (const type of ['keydown', 'keypress', 'keyup']) host.addEventListener(type, e => e.stopPropagation());
+  for (const type of KEYS) { window.addEventListener(type, onPageKey, true); host.addEventListener(type, e => e.stopPropagation()); }
 
   const pageOverflow = document.documentElement.style.overflow;
   function close() {
@@ -2315,9 +2740,10 @@ else placeFan(u, top);
     closed = true; clearInterval(newsTimer);
     // Saves what is loaded so far. The browser finishes the save before it closes the database.
     (rootId && connected ? savePosts() : Promise.resolve()).then(() => database?.then(d => d.close(), () => {}));
-    window.removeEventListener('blur', onBlur); window.removeEventListener('keydown', onZoomKey, true); setTimeout(() => window.navigation?.removeEventListener('navigate', onNavigate), 5000); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
+    window.removeEventListener('blur', onBlur); window.removeEventListener('keydown', onZoomKey, true); for (const type of KEYS) window.removeEventListener(type, onPageKey, true); setTimeout(() => window.navigation?.removeEventListener('navigate', onNavigate), 5000); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
     document.documentElement.style.overflow = pageOverflow;
     host.remove(); delete window.__tweetGraph;
+    for (const n of nodes.values()) for (const x of [n, n.qv]) if (x?.ink) URL.revokeObjectURL(x.ink);
     pageQueue.then(() => { if (!window.__tweetGraph && history.state?.tweetGraph) history.back(); });
   }
   // The graph has its own entry in the history of the tab: the browser's Back closes it, and Forward opens it again.

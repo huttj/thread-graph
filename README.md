@@ -9,9 +9,13 @@ A bookmarklet that shows a thread on X as a graph. You can pan, zoom, search and
 ## What it does
 
 - It loads the replies of the thread, and pauses after about 150 posts until you press Continue.
-- It marks what each post does (question, claim, argument, pushback, advice, story, joke, reaction) and how it sounds (warm, amused, critical, angry and others). A small neural net in the bookmarklet does this. No text leaves your browser for it.
+- It marks what each post does (asks, informs, argues, objects, urges, tells, plays, praises, criticizes, connects) and how it sounds (warm, amused, critical, angry and others). A small neural net in the bookmarklet does this. No text leaves your browser for it.
+- It paints the feelings of each post on its card, as watercolor, splotches or a gradient. On a longer post, the color stands near the words that cause it. A click on the icon of a post shows a radar graph, and you can correct the label.
+- A double click on a post zooms to it, and a double click on its first row closes the branch below it.
+- Drafts draw their Markdown while you type. X gets its own bold and italic with Premium, and letters that look the same without it.
+- It shows link previews, and the translations that X has made.
 - You can highlight a passage and comment on it. Reply and Quote start with your passages, and the draft and the comments stay in sync.
-- Filters hide or fade posts: by a range of likes, by kind, or only the replies that became conversations. When you open a thread again, it marks the replies that are new.
+- Filters hide or fade posts: by a range of likes or of time, by kind, by feeling, or only the replies that became conversations. When you open a thread again, it marks the replies that are new.
 - It shows the posts of one person, of the people you follow, or of mutuals, and copies a thread as plain text.
 
 Everything runs in the page. There is no server, and saved threads, drafts and comments stay in your browser. X's own page sends your replies.
@@ -20,7 +24,7 @@ Everything runs in the page. There is no server, and saved threads, drafts and c
 
 The graph asks X for posts with the same requests as X's own page. [X's rules on automation](https://help.x.com/en/rules-and-policies/x-automation) say that scripting its website can lead to permanent suspension of an account. Use it at your own risk. A change by X can also break it.
 
-The net is often wrong. On threads that it had not seen, about 8 of 10 icons and 6 of 10 colors that it showed were right, judged against labels made by a language model.
+The net is often wrong. On threads that it had not seen, about 7 of 10 of the icons and feelings that it was sure of were right, and about half of its pale icons ("Maybe ..."), judged against labels made by a language model.
 
 ## Build and test
 
@@ -36,6 +40,12 @@ node test/filters.mjs
 node test/history.mjs
 node test/quoted.mjs
 node test/news.mjs
+node test/view.mjs
+N=70 node test/fold.mjs
+N=45 node test/ink.mjs
+N=60 node test/time.mjs
+N=1 node test/fonts.mjs
+N=1 node test/links.mjs
 node test/firefox.mjs               # needs Firefox
 ```
 

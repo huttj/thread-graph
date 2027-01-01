@@ -1,6 +1,6 @@
 # Usage: kinds-export.py full|small   Tests on unseen threads (also the second kind), then trains the final net on everything.
-import sys;WHAT=sys.argv[1];sys.argv=['x','net=named','ep=4','threads=4']+(['words=4000','pairs=1500','read=100'] if WHAT=='full' else ['words=1000','pairs=200','rank=6','read=100','arm=new']) # The small net learns from the newer threads too (student4.py). For the full net this was not better (score3.py).
-exec(open('net/student3.py' if WHAT=='full' else 'net/student4.py').read().split("if __name__=='__main__':")[0])
+import sys;WHAT=sys.argv[1];sys.argv=['x','net=named','ep=4','threads=4']+(['words=4000','pairs=1500','read=100','arm=new'] if WHAT=='full' else ['words=850','pairs=150','rank=6','read=100','arm=new']) # The small net learns from the newer threads too (student5.py). For the full net this was not better (score3.py).
+exec(open('net/student5.py').read().split("if __name__=='__main__':")[0])
 Z,R=[],[]
 for f in range(4):
     net=fit(f);te=[i for i in real if fold[D[i]['g']]==f]

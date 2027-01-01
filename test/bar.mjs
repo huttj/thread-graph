@@ -31,7 +31,7 @@ try {
   await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1170, y: 22 }); await c.sleep(200); await shot('test-bar-tip');
   await inside(`const i = s.querySelector('input'); i.value = ''; i.dispatchEvent(new Event('input')); s.querySelector('.legend [data-kind=link]').click()`);
   const links = JSON.parse(await inside(`return JSON.stringify([...s.querySelectorAll('.card.match')].map(x => x.querySelector('.does').getAttribute('aria-label').split(' ')[0]).sort().concat(s.querySelector('.legend [data-kind=link] b').textContent))`));
-  assert.deepEqual(links, ['Link', 'Pushback', 'Question', '3'], 'a post with a link keeps its other kind, and Link finds all three');
+  assert.deepEqual(links, ['Asks', 'Informs', 'Objects', '3'], 'a post with a link keeps its other kind, and Link finds all three');
   await c.sleep(300); await shot('test-links');
   assert.equal(await inside(`return s.querySelector('.bar').firstChild.getAttribute('aria-label')`), 'Back to X');
   await inside(`s.querySelector('.bar').firstChild.click()`); assert.equal(await c.evaluate('!window.__tweetGraph'), true, 'Back closes the graph'); console.log('ok: bar');

@@ -19,7 +19,7 @@ writeFileSync(new URL('dist/install.html', import.meta.url), `<!doctype html><ht
 a.b{display:inline-block;padding:6px 12px;border-radius:4px;background:#1a73c7;color:#fff;text-decoration:none;font-weight:600;cursor:grab}</style>
 <h1>Thread graph</h1><ol><li>Show the bookmarks bar (Cmd+Shift+B in Chrome).</li><li>Drag this button to the bar: <a class="b" href="${attr}">Thread graph</a></li>
 <li>Open a post on x.com, then click the bookmark.</li></ol>
-<p>Drag or scroll to move. Pinch, or hold Space and scroll, to zoom. Press / to search. Escape takes away the newest filter, and Back closes the graph. Click a name to mark all posts by that author. Shift+click or Shift+drag selects posts, and a right click copies the selected ones. An icon shows what a post does, and a color shows how it sounds: a small neural net guesses both. Press a kind in the legend to find its posts. Drag over the text of a post to write a note, also with pasted pictures: Reply and Quote start with the passage and your note.</p></html>`);
+<p>Drag or scroll to move. Pinch, or hold Space and scroll, to zoom. Press / to search. Escape takes away the newest filter, and Back closes the graph. Double click a post to zoom to it, or its first row to close its branch. Click a name to mark all posts by that author. Shift+click or Shift+drag selects posts, and a right click copies the selected ones. An icon shows what a post does, and a color shows how it sounds: a small neural net guesses both. Color the cards paints the feelings on them. Press a kind in the legend to find its posts. Drag over the text of a post to write a note, also with pasted pictures: Reply and Quote start with the passage and your note.</p></html>`);
 console.log(`dist/bookmarklet.txt: ${(link.length / 1024).toFixed(1)} KB`);
 
 // The artifact that Codinger shows reads its own copy of the bookmarklet.
@@ -28,18 +28,55 @@ if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet.txt'), link)
 
 // Firefox takes at most 65,536 characters for a bookmark. This version has the small net, and its code is minified and compressed.
 // Firefox blocks eval on X, so the code runs as a script element with the page's own nonce.
-// terser makes shorter code than esbuild here, and zopfli packs it tighter in the same format. Both are in package.json: npm install.
+// terser makes shorter code than esbuild here. It is in package.json: npm install.
 {
-  const [{ minify }, { default: zopfli }] = await Promise.all([import('terser'), import('@gfx/zopfli')]);
-  const small = readFileSync(new URL('classifier/kinds-net-small.js', import.meta.url), 'utf8').replace(/^export /gm, '');
-  const shortCss = (_, a, css, z) => a + css.replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/: /g, ':').replace(/;}/g, '}') + z;
-  const whole = graph.replace(/(const CSS = `)([^]*?)(`;)/, shortCss).replace(mark, () => `const { handNet, ACTS: KINDS, TONES: FEELINGS } = (() => {\n${small}\nreturn { handNet, ACTS, TONES }; })();`);
-  const { code } = await minify(whole, { ecma: 2020, toplevel: true, compress: { passes: 3 } });
-  // Four bytes become five signs that a URL keeps as they are. Base64 would need 7% more room.
-  const SIGNS = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).filter(c => !'%#"\'\\`<>&'.includes(c)).join(''), z = await zopfli.deflateAsync(Buffer.from(code), { numiterations: 15 }); let t = '';
-  for (let i = 0; i < z.length; i += 4) { let n = 0; for (let k = 0; k < 4; k++) n = n * 256 + (z[i + k] || 0); let q = ''; for (let k = 0; k < 5; k++) { q = SIGNS[n % 85] + q; n = Math.floor(n / 85); } t += q; }
-  const fox = `javascript:(async()=>{const z='${t}',a=[...Array(94)].map((_,i)=>String.fromCharCode(33+i)).filter(c=>![34,35,37,38,39,60,62,92,96].includes(c.charCodeAt())),m={},b=[];a.forEach((c,i)=>m[c]=i);for(let i=0;i<z.length;i+=5){let n=0;for(let k=0;k<5;k++)n=n*85+m[z[i+k]];b.push(n>>>24,n>>>16&255,n>>>8&255,n&255)}const t=await new Response(new Blob([new Uint8Array(b.slice(0,${z.length}))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text(),s=document.createElement('script');s.nonce=document.querySelector('script[nonce]')?.nonce||'';s.textContent=t;document.head.append(s);s.remove()})();void 0`.replace(/ /g, '%20');
+  const { minify } = await import('terser');
+  // The page about the net uses more of its answer than the graph does. This version leaves that out.
+  const cuts = [[/^const (?:NUMBERS|WORD_COUNT|INPUTS) = .*\n/gm, ''], [/HIDDEN = \[[^\]]*\], ACTS/, 'ACTS'], [/, blend = `.*`;\n/, ';\n'], [/return \{ blend, [^}]*\};/, 'return { does, sounds, act, tone, actSure: a[0], toneSure: c[0], known, felt, second, vote };'], [/, spans: r\.map\([^)]*\)/, ''], [/const \{ x, spans \}/, 'const { x }'], [/function handNet\(text\) \{.*\}\n?$/, 'const handNet = readSentence;'],
+    // One hex sign for each number of a word packs better than base64, in which the borders of the numbers move.
+    [/atob\("([^"]+)"\.replace\([^)]*\)\.replace\([^)]*\)\)/, (_, t) => `"${[...Buffer.from(t, 'base64url')].map(v => (v & 15).toString(16) + (v >> 4).toString(16)).join('')}"`], ['(b.charCodeAt(j * 3 + (d >> 1)) >> (d % 2 * 4) & 15)', 'parseInt(b[j * 6 + d], 16)']];
+  const small = cuts.reduce((t, [find, to]) => { if (typeof find === 'string' ? !t.includes(find) : t.search(find) < 0) throw new Error(`The small net has changed: ${find}`); return t.replace(find, to); }, readFileSync(new URL('classifier/kinds-net-small.js', import.meta.url), 'utf8').replace(/^export /gm, '').trim());
+  const shortCss = (_, a, css, z) => a + css.replace(/\/\*[^]*?\*\//g, '').replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/: /g, ':').replace(/;}/g, '}') + z;
+  // The program for the graphics card, without comments and spaces.
+  const shortGl = t => t.replace(/\/\/.*$/gm, '').replace(/\s+/g, ' ').replace(/ ?([-+*\/=<>?:;,(){}!&|]) ?/g, '$1');
+  const whole = graph.replace(/\/\*NOT FIREFOX\*\/[^]*?\/\*END\*\//g, '').replace(/(const CSS = `)([^]*?)(`;)/, shortCss).replace(/`(precision highp float;[^]*?)`\);/, (_, t) => `\`${shortGl(t)}\`);`).replace(mark, () => `const { handNet, ACTS: KINDS, TONES: FEELINGS } = (() => {\n${small}\nreturn { handNet, ACTS, TONES }; })();`);
+  const { code } = await minify(whole, { ecma: 2020, toplevel: true, compress: { passes: 3, hoist_funs: true, sequences: false, unsafe_arrows: true, unsafe_methods: true } });
+  // `model` guesses each bit of the code from the bytes before it, and learns from each bit. The same function packs here and unpacks in the browser: `next` gets
+  // the chance of a 1 (of 65536) and returns the bit. A good guess costs little room, so this needs about 16% less than zopfli. It uses only arithmetic that is
+  // exact in each browser: Math.exp and Math.log could differ in the last digit, and one different bit would spoil all bits after it.
+  const model = (size, next) => {
+    const SEEN = [0, 1, 2, 3, 5, 7, 15, 63], N = 9, K = 789269575, out = new Uint8Array(size), guess = new Float32Array(N << 21), times = new Uint8Array(N << 21), weight = new Float64Array(N << 9).fill(.1), log = [], hash = [], x = [], at = [];
+    let i, j, k, q, c, p, sum, bit, word = 0; // SEEN: which of the bytes before count, as bits. The ninth guess comes from the letters of the word so far.
+    for (i = 0; i < 4096; i++) { q = (i + .5) / (4095.5 - i); for (k = 20; k--;) q = Math.sqrt(q); log[i] = (q - 1) * 1048576; }
+    for (i = 0; i < size; i++) {
+      for (j = 0; j < N; j++) { q = 0; if (j > 7) q = word; else for (k = 0; SEEN[j] >> k; k++) if (SEEN[j] >> k & 1) q = Math.imul(q + (out[i - 1 - k] | 0) + 1, K); hash[j] = q ^ q >>> 15; }
+      for (c = 1; c < 256; c += c + bit) {
+        const a = (out[i - 1] | 0) * N, b = (c + 256) * N; sum = 0;
+        for (j = 0; j < N; j++) { k = at[j] = (Math.imul(hash[j] + c, 2654435761) >>> 11) + (j << 21); sum += (weight[a + j] + weight[b + j]) * (x[j] = log[(guess[k] + .5) * 4095 + .5 | 0]); }
+        q = 1 - Math.max(-20, Math.min(20, sum)) / 1024; for (k = 10; k--;) q *= q;
+        p = 65535 / (1 + q) | 0 || 1; bit = next(p);
+        for (j = 0; j < N; j++) { q = (bit - p / 65536) * .002 * x[j]; weight[a + j] += q; weight[b + j] += q; k = at[j]; guess[k] += (bit - .5 - guess[k]) / (times[k] + 1.2); if (times[k] < 10) times[k]++; }
+      }
+      out[i] = c; word = /[$0-9A-Z_a-z]/.test(String.fromCharCode(out[i])) ? Math.imul(word + out[i] + 1, K) : 0;
+    }
+    return out;
+  };
+  // The bits become one long number, written with the 87 signs that a URL keeps as they are. The packing goes from the last bit to the first (rANS).
+  const SIGNS = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).filter(c => !'%#\'\\`<>'.includes(c)).join(''), raw = Buffer.from(code), bits = [];
+  let n = 0; model(raw.length, p => { const bit = raw[n >> 3] >> 7 - (n++ & 7) & 1; bits.push([bit, p]); return bit; });
+  let s = 2 ** 34, t = '';
+  const digit = () => { t = SIGNS[s % 87] + t; s = Math.floor(s / 87); };
+  for (const [bit, p] of bits.reverse()) { const f = bit ? p : 65536 - p; while (s >= 2 ** 18 * 87 * f) digit(); s = Math.floor(s / f) * 65536 + s % f + (bit ? 0 : p); }
+  while (s) digit();
+  const unpack = (z, a, size, model) => {
+    let s = 0, i = 0; const e = document.createElement('script'); e.nonce = document.querySelector('script[nonce]')?.nonce || '';
+    e.textContent = new TextDecoder().decode(model(size, p => { while (s < 2 ** 34) s = s * 87 + a.indexOf(z[i++]); const r = s & 65535, q = (s - r) / 65536; if (r < p) { s = q * p + r; return 1; } s = q * (65536 - p) + r - p; return 0; }));
+    document.head.append(e); e.remove();
+  };
+  const run = (await minify(`(${unpack})('DATA','${SIGNS}',${raw.length},${model})`, { ecma: 2020, compress: { passes: 3 }, format: { quote_style: 1 } })).code.replace(/;$/, '');
+  if (/[%#"\\]/.test(run.replace(SIGNS, ''))) throw new Error('A sign in the unpacker does not fit in a URL.'); // A URL decodes the % sign.
+  const fox = `javascript:${run.replace('DATA', () => t)};void 0`.replace(/ /g, '%20');
   writeFileSync(new URL('dist/bookmarklet-firefox.txt', import.meta.url), fox); console.log(`dist/bookmarklet-firefox.txt: ${fox.length} characters of 65536`);
-  if (fox.length > 65500) throw new Error('The Firefox version is too long.');
+  if (fox.replace(/[<>]/g, '%3C').length > 65500) throw new Error('The Firefox version is too long.'); // Firefox saves < and > as three characters.
   if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet-firefox.txt'), fox);
 }
