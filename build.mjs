@@ -54,17 +54,17 @@ if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet.txt'), link)
   // the chance of a 1 (of 65536) and returns the bit. A good guess costs little room, so this needs about 16% less than zopfli. It uses only arithmetic that is
   // exact in each browser: Math.exp and Math.log could differ in the last digit, and one different bit would spoil all bits after it.
   const model = (size, next) => {
-    const SEEN = [0, 1, 2, 3, 5, 7, 15, 63, 255], N = 10, K = 789269575, out = new Uint8Array(size), guess = new Float32Array(N << 21), times = new Uint8Array(N << 21), weight = new Float64Array(N << 9).fill(.1), log = [], hash = [], x = [], at = [];
+    const SEEN = [0, 1, 2, 3, 5, 7, 15, 63, 255], N = 10, K = 789269575, out = new Uint8Array(size), guess = new Float32Array(N << 21), times = new Uint8Array(N << 21), weight = new Float64Array(N << 10).fill(.07), log = [], hash = [], x = [], at = [];
     let i, j, k, q, c, p, sum, bit, word = 0; // SEEN: which of the bytes before count, as bits. The last guess comes from the letters of the word so far.
     for (i = 0; i < 4096; i++) { q = (i + .5) / (4095.5 - i); for (k = 20; k--;) q = Math.sqrt(q); log[i] = (q - 1) * 1048576; }
     for (i = 0; i < size; i++) {
       for (j = 0; j < N; j++) { q = 0; if (j > 8) q = word; else for (k = 0; SEEN[j] >> k; k++) if (SEEN[j] >> k & 1) q = Math.imul(q + (out[i - 1 - k] | 0) + 1, K); hash[j] = q ^ q >>> 15; }
       for (c = 1; c < 256; c += c + bit) {
-        const a = (out[i - 1] | 0) * N, b = (c + 256) * N; sum = 0;
-        for (j = 0; j < N; j++) { k = at[j] = (Math.imul(hash[j] + c, 2654435761) >>> 11) + (j << 21); sum += (weight[a + j] + weight[b + j]) * (x[j] = log[(guess[k] + .5) * 4095 + .5 | 0]); }
+        const a = (out[i - 1] | 0) * N, b = (c + 256) * N, d = ((out[i - 2] | 0) + 512) * N; sum = 0; // Three sets of weights: for the last byte, for the bits of this byte so far, and for the byte before the last.
+        for (j = 0; j < N; j++) { k = at[j] = (Math.imul(hash[j] + c, 2654435761) >>> 11) + (j << 21); sum += (weight[a + j] + weight[b + j] + weight[d + j]) * (x[j] = log[(guess[k] + .5) * 4095 + .5 | 0]); }
         q = 1 - Math.max(-20, Math.min(20, sum)) / 1024; for (k = 10; k--;) q *= q;
         p = 65535 / (1 + q) | 0 || 1; bit = next(p);
-        for (j = 0; j < N; j++) { q = (bit - p / 65536) * .002 * x[j]; weight[a + j] += q; weight[b + j] += q; k = at[j]; guess[k] += (bit - .5 - guess[k]) / (times[k] + 1.1); if (times[k] < 7) times[k]++; }
+        for (j = 0; j < N; j++) { q = (bit - p / 65536) * .0015 * x[j]; weight[a + j] += q; weight[b + j] += q; weight[d + j] += q; k = at[j]; guess[k] += (bit - .5 - guess[k]) / (times[k] + 1.1); if (times[k] < 6) times[k]++; }
       }
       out[i] = c; word = /[$0-9A-Z_a-z]/.test(String.fromCharCode(out[i])) ? Math.imul(word + out[i] + 1, K) : 0;
     }

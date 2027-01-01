@@ -53,5 +53,8 @@ try {
   for (const key of ['shiftKey', 'metaKey', 'ctrlKey']) { await pickKind(k2[0], key); assert.equal(await lit(), `${k1[1] + k2[1]} ${k1[0]}+${k2[0]}`, `${key} adds a kind`); await pickKind(k2[0], key); assert.equal(await lit(), `${k1[1]} ${k1[0]}`, 'and takes it away'); }
   await pickKind(k2[0], 'shiftKey'); await pickKind(k2[0]); assert.equal(await lit(), `${k2[1]} ${k2[0]}`, 'a plain click chooses only one'); await pickKind(k2[0]); await c.sleep(500); assert.equal(await clear(), '');
   for (let i = 0; i < 4; i++) { await key('Escape'); await c.sleep(120); } assert.equal(await c.evaluate('!!window.__tweetGraph'), true, 'Escape never closes the graph');
+  // Copy opens its menu at the first press, also when another menu of the bar is open. A second press closes it.
+  const copy = other => inside(`const b = n => s.querySelector('.bar ' + n); if (${!!other}) { b('[aria-label="Filters"]').click(); if (!s.querySelector('.menu.filters')) throw new Error('no filters'); } b('[aria-label="Copy the posts as text"]').click(); return s.querySelector('.menu')?.textContent.startsWith('Copy the thread') || false`);
+  assert.equal(await copy(true), true, 'Copy opens while Filters is open'); assert.equal(await copy(), false, 'a second press closes it');
   console.log('ok: filters');
 } finally { c.close(); server.close(); server.closeAllConnections(); }
