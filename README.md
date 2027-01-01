@@ -42,6 +42,7 @@ node test/quoted.mjs
 node test/news.mjs
 node test/view.mjs
 node test/subthread.mjs
+node test/theme.mjs
 N=70 node test/fold.mjs
 N=45 node test/ink.mjs
 N=60 node test/time.mjs

@@ -703,7 +703,7 @@ void main() {
     const paint = (n, out, w, h, k) => {
       const v = on && n.el && n.text.trim() && kindOf(n).blend; if (!v) return noInk(n);
       if (k && out) noInk(n, 1);
-      const key = `${h} ${tint} ${bold} ${v[0]} ${v[4]} ${!!n.original}`; if (k && (out || camera.s < 0.35) || n.ink?.[k]?.key === key) return; if (performance.now() > end) { inkSoon(); return true; }
+      const key = `${h} ${tint} ${bold} ${v[0]} ${v[4]} ${!!n.original} ${pageDark}`; if (k && (out || camera.s < 0.35) || n.ink?.[k]?.key === key) return; if (performance.now() > end) { inkSoon(); return true; }
       const base = n.base = Math.min(n.base || h, h), dot = k || 0.3, p = (n.ink ||= [])[k] ||= {}; p.key = key; // The color keeps its place and size when the card grows, for example when a quote opens.
       paintInk(inkOn, w, h, dot, v, dropsAt(n.drops ||= dropsOf(n.id || 1), spotsOf(n), base / h), pageDark, { tall: Math.min(260, base), soft: { ink: 0, water: 2, blend: 3 }[tint], cover: bold / 100 });
       if (k) return putInk(inkOn, 1, 1, [[n, p, key, 0, 0]]);
@@ -1044,17 +1044,21 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
       el('div', { className: 'side' }, copyBtn, stopBtn, tipped(ib('fit', 'Show the whole thread', () => fit())), ib('minus', 'Zoom out', () => zoom(1 / 1.3)), ib('plus', 'Zoom in', () => zoom(1.3)))), legend, view, newsEl);
   const back = el('div', { className: 'back', onpointerdown: e => { if (e.target === back) { e.preventDefault(); pane.focus({ preventScroll: true }); } } }, pane);
   const bg = (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || []).map(Number);
-  const pageDark = bg.length >= 3 && bg[3] !== 0 ? bg[0] + bg[1] + bg[2] < 384 : /dark/.test(getComputedStyle(document.documentElement).colorScheme);
-  back.classList.toggle('dark', pageDark);
+  let pageDark = bg.length >= 3 && bg[3] !== 0 ? bg[0] + bg[1] + bg[2] < 384 : /dark/.test(getComputedStyle(document.documentElement).colorScheme);
   // The color that the user chose in X, from a link on X's page. X's blue keeps the blue of the graph. For each other color: the border and the text in light mode, then in dark mode.
   // The shades are X's color where it shows well (at least 2.2 to 1 for borders), and darker or lighter ones for text (4.6 to 1).
   const TINTS = { '255, 212, 0': ['#ceab00', '#826c00', '#ffd400', '#ffd400'], '249, 24, 128': ['#f91880', '#cf146b', '#f91880', '#fa4f9e'], '120, 86, 255': ['#7856ff', '#7151f0', '#7856ff', '#987fff'], '255, 122, 0': ['#ff7a00', '#ac5200', '#ff7a00', '#ff7a00'], '0, 186, 124': ['#00ba7c', '#007d53', '#00ba7c', '#00ba7c'] };
-  for (const a of document.links) {
-    const t = TINTS[getComputedStyle(a).color.slice(4, -1)]; if (!t) continue;
-    const put = (k, v) => back.style.setProperty(k, v); put('--accent', t[pageDark * 2]); put('--link', t[pageDark * 2 + 1]); put('--go', t[1]);
-    if (t[1] === '#007d53') put('--new', pageDark ? '#4aa3ef' : '#1a66b3'); // New replies are green, so next to a green accent they are blue.
-    break;
-  }
+  let chosen; for (const a of document.links) if (chosen = TINTS[getComputedStyle(a).color.slice(4, -1)]) break;
+  const putTheme = () => {
+    back.classList.toggle('dark', pageDark); if (!chosen) return;
+    const put = (k, v) => back.style.setProperty(k, v); put('--accent', chosen[pageDark * 2]); put('--link', chosen[pageDark * 2 + 1]); put('--go', chosen[1]);
+    if (chosen[1] === '#007d53') put('--new', pageDark ? '#4aa3ef' : '#1a66b3'); // New replies are green, so next to a green accent they are blue.
+  };
+  putTheme();
+  // When the system changes between light and dark, the graph changes too. But if X did not have the mode of the system when the graph opened, the user chose a fixed mode in X, and the graph keeps it.
+  const system = matchMedia('(prefers-color-scheme: dark)'), follows = system.matches === pageDark;
+  const onSystem = () => { if (follows) { pageDark = system.matches; putTheme(); paintMarks(); inkSoon(); } };
+  system.addEventListener('change', onSystem);
   shadow.append(back);
 
   function setStatus(s, tip = '') { status = s; statusEl.textContent = s; if (tip) countEl.setAttribute('data-tip', tip); else countEl.removeAttribute('data-tip'); }
@@ -2785,7 +2789,7 @@ else placeFan(u, top);
   function close() {
     if (sending) { setStatus('Sending the reply. The graph can close after that.'); return; }
     closeJot(); window.CSS?.highlights?.delete('tweet-graph-quote'); window.CSS?.highlights?.delete('tweet-graph-note'); window.CSS?.highlights?.delete('tweet-graph-note-open');
-    closed = true; clearInterval(newsTimer);
+    closed = true; clearInterval(newsTimer); system.removeEventListener('change', onSystem);
     // Saves what is loaded so far. The browser finishes the save before it closes the database.
     (rootId && connected ? savePosts() : Promise.resolve()).then(() => database?.then(d => d.close(), () => {}));
     window.removeEventListener('blur', onBlur); window.removeEventListener('keydown', onZoomKey, true); for (const type of KEYS) window.removeEventListener(type, onPageKey, true); setTimeout(() => window.navigation?.removeEventListener('navigate', onNavigate), 5000); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
