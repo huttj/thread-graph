@@ -34,7 +34,9 @@ if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet.txt'), link)
   // The page about the net uses more of its answer than the graph does. This version leaves that out.
   const cuts = [[/^const (?:NUMBERS|WORD_COUNT|INPUTS) = .*\n/gm, ''], [/HIDDEN = \[[^\]]*\], ACTS/, 'ACTS'], [/, blend = `.*`;\n/, ';\n'], [/return \{ blend, [^}]*\};/, 'return { does, sounds, act, tone, actSure: a[0], toneSure: c[0], known, felt, second, vote };'], [/, spans: r\.map\([^)]*\)/, ''], [/const \{ x, spans \}/, 'const { x }'], [/function handNet\(text\) \{.*\}\n?$/, 'const handNet = readSentence;'],
     // One hex sign for each number of a word packs better than base64, in which the borders of the numbers move.
-    [/atob\("([^"]+)"\.replace\([^)]*\)\.replace\([^)]*\)\)/, (_, t) => `"${[...Buffer.from(t, 'base64url')].map(v => (v & 15).toString(16) + (v >> 4).toString(16)).join('')}"`], ['(b.charCodeAt(j * 3 + (d >> 1)) >> (d % 2 * 4) & 15)', 'parseInt(b[j * 6 + d], 16)']];
+    [/atob\("([^"]+)"\.replace\([^)]*\)\.replace\([^)]*\)\)/, (_, t) => `"${[...Buffer.from(t, 'base64url')].map(v => (v & 15).toString(16) + (v >> 4).toString(16)).join('')}"`], ['(b.charCodeAt(j * 3 + (d >> 1)) >> (d % 2 * 4) & 15)', 'parseInt(b[j * 6 + d], 16)'],
+    // Two decimals are enough for these numbers, and take less room.
+    [/MIX = \[\[.*\]\]/, t => t.replace(/-?\d*\.\d+/g, x => String(+(+x).toFixed(2)))]];
   const small = cuts.reduce((t, [find, to]) => { if (typeof find === 'string' ? !t.includes(find) : t.search(find) < 0) throw new Error(`The small net has changed: ${find}`); return t.replace(find, to); }, readFileSync(new URL('classifier/kinds-net-small.js', import.meta.url), 'utf8').replace(/^export /gm, '').trim());
   const shortCss = (_, a, css, z) => a + css.replace(/\/\*[^]*?\*\//g, '').replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/: /g, ':').replace(/;}/g, '}') + z;
   // The program for the graphics card, without comments and spaces.

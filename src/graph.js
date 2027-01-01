@@ -326,7 +326,7 @@
   // The author of this tool announces new versions as replies below one post on X. Only replies by the account that wrote that post count.
   // "Thread Graph 12: text" announces version 12, and "Thread Graph: text" is a message. The graph shows the text and a link, and never runs anything from a post.
   // The browser remembers the ID of each reply that the user has hidden, so each one shows until then, and never again.
-  const BUILD = 17, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
+  const BUILD = 18, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
   const answerTo = id => `https://x.com/intent/post?in_reply_to=${id}`;
   let newsAt = 0, newsList = [];
   const kept = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(`tweet-graph-${k}`)); localStorage.setItem(`tweet-graph-${k}`, JSON.stringify(v)); } catch { /* storage is blocked */ } return null; };
@@ -626,7 +626,7 @@ void main() {
     o = vec4(mixed / sum, 1) * min(1., wet * (.5 + .5 * n + .16 * (k - .5)) + edge * .4) * cover; return; }
   float wide = 1. + soft * 26. * dpr; vec3 c = mix(cb, ca, b == 0. ? 1. : smoothstep(-wide, wide, (rb - r) / wb)); float ink = 1. - smoothstep(-wide, wide, (r - 1.) / w);
   o = vec4(c, 1) * ink * cover; }`);
-    g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) { console.warn(g.getProgramInfoLog(p)); return null; }
+    g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) return null;
     g.useProgram(p); const at = n => g.getUniformLocation(p, n);
     return (canvas, w, h, dot, values, drops, dark, { soft = 0.35, cover = dark ? 0.34 : 0.26, time = 0, tall = Math.min(260, h) } = {}) => {
       const W = Math.max(1, Math.round(w * dot)), H = Math.max(1, Math.round(h * dot)); if (c.width < W || c.height < H) { c.width = Math.max(c.width, W); c.height = Math.max(c.height, H); }
@@ -658,24 +658,35 @@ void main() {
       return score.map((q, i) => [q, all[i]]).filter(x => x[0] > 0 && x[1]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => { const r = rangeOf(box, ...x[1])?.getBoundingClientRect(); return r && [(r.left + r.width / 2 - card.left) / card.width, (r.top + r.height / 2 - card.top) / card.height]; });
     });
   }
-  let inking = 0, inkOn = null; // `inkOn`: the canvas that draws one card after the other.
-  const inkSoon = () => { inking ||= requestAnimationFrame(inkCards); }, noInk = n => { if (n.ink) { URL.revokeObjectURL(n.ink); n.el.style.removeProperty('--ink'); } n.ink = n.inkKey = null; };
-  // It paints only while the view stands still, a few cards in each frame, in the size that the zoom needs. The pictures stay while their cards are near. All new pictures go on the cards at once, because each change makes the browser compute styles again.
-  let done = [];
-  const putInk = () => { for (const [n, key, b] of done) { if (closed || n.inkKey !== key) continue; const old = n.ink; n.ink = URL.createObjectURL(b); n.el.style.setProperty('--ink', `url(${n.ink}) 0 0 / 100% ${tint === 'blend' ? '100%' : 'auto'} no-repeat`); if (old) setTimeout(() => URL.revokeObjectURL(old), 500); } done = []; };
+  let inking = 0, inkOn = null, page = null; // `inkOn`: the canvas that draws one card after the other. `page`: a canvas that collects many small pictures.
+  // Each card has a small picture, which it always keeps, and a sharp one while it is near (`n.ink`: [small, sharp]). Many small ones share one file, because a file for each card made a long thread slow.
+  const inkSoon = () => { inking ||= requestAnimationFrame(inkCards); }, letGo = f => { if (f && !--f.n) URL.revokeObjectURL(f.url); };
+  const wear = n => n.el.style.setProperty('--ink', n.ink[1]?.css || n.ink[0]?.css || ''), noInk = (n, from = 0) => { if (n.ink?.length > from) { for (const p of n.ink.splice(from)) letGo(p?.f); wear(n); } };
+  // A picture goes on its cards when the browser has decoded it, so that no card is without color for a moment. `list`: the cards, with the place of each in the picture.
+  const putInk = (canvas, k, dot, list) => { const size = `${canvas.width / dot}px ${canvas.height / dot}px`; canvas.toBlob(async b => {
+    if (!b) return; const f = { url: URL.createObjectURL(b), n: 1 }, i = new Image(); i.src = f.url; await i.decode().catch(() => {});
+    for (const [n, p, key, x, y] of list) if (!closed && n.ink[k] === p && p.key === key) { letGo(p.f); p.f = f; f.n++; p.css = `url(${f.url}) ${-x / dot}px ${-y / dot}px / ${size} no-repeat`; wear(n); }
+    letGo(f);
+  }); };
+  const putPage = () => { const c = el('canvas', { width: page.x + 86, height: page.h }); c.getContext('2d').drawImage(page.c, 0, 0); putInk(c, 0, 0.3, page.list); page = null; };
+  // It paints only while the view stands still, for a few milliseconds in each frame: first the sharp pictures in the view, then the small ones of all cards, also outside the view.
   function inkCards() {
-    inking = 0; const on = tint && kindsOn && !!handNet, dot = camera.s < 0.35 ? 0.3 : 1, end = performance.now() + 5, many = shown.length > 200; inkOn ||= el('canvas');
+    inking = 0; const on = tint && kindsOn && !!handNet, end = performance.now() + 5; inkOn ||= el('canvas');
     if (gifs) return;
-    // Returns false when the time of this frame is over.
-    const paint = (n, out, w, h) => {
-      if (out && on && !(many && n.ink)) return true;
-      const v = on && !out && n.el && n.text.trim() && kindOf(n).blend; if (!v) { if (n.inkKey) noInk(n); return true; }
-      const key = `${h} ${dot} ${tint} ${bold} ${v[0]} ${v[4]} ${!!n.original}`; if (n.inkKey === key) return true; if (performance.now() > end) { inkSoon(); return false; }
-      const base = n.base = Math.min(n.base || h, h); // The color keeps its place and size when the card grows, for example when a quote opens.
-      n.inkKey = key; paintInk(inkOn, w, h, dot, v, dropsAt(n.drops ||= dropsOf(n.id || 1), spotsOf(n), base / h), pageDark, { tall: Math.min(260, base), soft: { ink: 0, water: 2, blend: 3 }[tint], cover: bold / 100 });
-      inkOn.toBlob(b => { if (b) { if (!done.length) requestAnimationFrame(putInk); done.push([n, key, b]); } }); return true;
+    // Returns true when the time of this frame is over.
+    const paint = (n, out, w, h, k) => {
+      const v = on && n.el && n.text.trim() && kindOf(n).blend; if (!v) return noInk(n);
+      if (k && out) noInk(n, 1);
+      const key = `${h} ${tint} ${bold} ${v[0]} ${v[4]} ${!!n.original}`; if (k && (out || camera.s < 0.35) || n.ink?.[k]?.key === key) return; if (performance.now() > end) { inkSoon(); return true; }
+      const base = n.base = Math.min(n.base || h, h), dot = k || 0.3, p = (n.ink ||= [])[k] ||= {}; p.key = key; // The color keeps its place and size when the card grows, for example when a quote opens.
+      paintInk(inkOn, w, h, dot, v, dropsAt(n.drops ||= dropsOf(n.id || 1), spotsOf(n), base / h), pageDark, { tall: Math.min(260, base), soft: { ink: 0, water: 2, blend: 3 }[tint], cover: bold / 100 });
+      if (k) return putInk(inkOn, 1, 1, [[n, p, key, 0, 0]]);
+      const H = inkOn.height + 2; if (page?.y + H > page?.c.height) { page.x += 86; page.y = 0; if (page.x > 930 || H > page.c.height) putPage(); }
+      page ||= { c: el('canvas', { width: 1024, height: Math.max(1024, H) }), list: [], x: 0, y: 0, h: 0 };
+      page.c.getContext('2d').drawImage(inkOn, page.x, page.y); page.list.push([n, p, key, page.x, page.y]); page.h = Math.max(page.h, page.y += H);
     };
-    for (const n of shown) if ((isPost(n) && !paint(n, n.out, W, n.h)) || (n.qv && !paint(n.qv, n.out, W - 22, n.out ? 0 : n.qv.el.offsetHeight))) return;
+    for (const k of [1, 0]) for (const n of shown) if ((isPost(n) && paint(n, n.out, W, n.h, k)) || (n.qv && paint(n.qv, n.out, W - 22, n.out && n.qv.tall || (n.qv.tall = n.qv.el.offsetHeight), k))) return;
+    if (page) putPage();
   }
   function openColors(button) {
     const again = menu?.from === button; closeMenu(); if (again) return;
@@ -929,7 +940,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .foot .heart:hover, .foot .heart.done { color: var(--like); } .foot .repost:hover, .foot .repost.done { color: var(--repost); } .foot .bookmark.done { color: var(--link); }
 .foot .heart.done .icon, .foot .bookmark.done .icon { fill: currentColor; }
 .foot button > span:empty { display: none; }
-.tiny .foot, .tiny .time { visibility: hidden; }
+.tiny .foot, .tiny .time { visibility: hidden; } .tiny .card { border-radius: 0; } /* Round corners with a clear border need most of the time of a frame, and are smaller than a pixel here. */
 .foot button:disabled { opacity: .5; cursor: default; }
 .told { position: absolute; right: 8px; bottom: 38px; z-index: 3; padding: 3px 8px; border-radius: 4px; color: var(--card); background: var(--text); font-size: 12px; pointer-events: none; }
 .menu { position: absolute; bottom: 38px; z-index: 3; display: flex; flex-direction: column; padding: 3px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 16px rgb(0 0 0 / .2); }
@@ -2743,7 +2754,7 @@ else placeFan(u, top);
     window.removeEventListener('blur', onBlur); window.removeEventListener('keydown', onZoomKey, true); for (const type of KEYS) window.removeEventListener(type, onPageKey, true); setTimeout(() => window.navigation?.removeEventListener('navigate', onNavigate), 5000); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
     document.documentElement.style.overflow = pageOverflow;
     host.remove(); delete window.__tweetGraph;
-    for (const n of nodes.values()) for (const x of [n, n.qv]) if (x?.ink) URL.revokeObjectURL(x.ink);
+    for (const n of nodes.values()) for (const x of [n, n.qv]) if (x) noInk(x);
     pageQueue.then(() => { if (!window.__tweetGraph && history.state?.tweetGraph) history.back(); });
   }
   // The graph has its own entry in the history of the tab: the browser's Back closes it, and Forward opens it again.
