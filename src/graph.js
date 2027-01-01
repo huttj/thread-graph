@@ -2245,8 +2245,8 @@ if (!n.el) continue;
       const ax = anchor.x, ay = anchor.y;
       for (const [n, x, y, [ox, oy]] of to) { n.x = ox + (x - ox) * k; n.y = oy + (y - oy) * k; }
       camera.x -= (anchor.x - ax) * camera.s; camera.y -= (anchor.y - ay) * camera.s;
-      const v = viewBox(0); recheck = true;
-      for (const n of shown) if (k === 1 || n === anchor || !isOut(n, v)) setPlace(n); // The others get their place when they come into the view.
+      recheck = true;
+      for (const n of shown) if (k === 1 || !n.out) setPlace(n); // A hidden card gets its place when it comes near the view.
       paintCamera(); // In the same frame as the cards, so that the anchor card does not move on the screen.
       drawEdges(); applyCamera();
     };
