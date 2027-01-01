@@ -581,13 +581,13 @@
   // A small neural net reads each post: what it does (an icon) and how it sounds (a color). build.mjs puts it here.
   const handNet = null, KINDS = [], FEELINGS = []; /*NET*/
   // What a post does: its move in the conversation.
-  const DOES = { asks: 'help', informs: 'info', argues: 'scale', objects: 'hand', urges: 'claim', tells: 'book', plays: 'laugh', praises: 'up', criticizes: 'down', connects: 'shake', link: 'link' }, SOUNDS = ['warm', 'amused', 'hopeful', 'critical', 'angry', 'sarcastic', 'worried', 'sad', 'mixed'];
+  const DOES = { asks: 'help', informs: 'info', argues: 'scale', objects: 'hand', urges: 'claim', tells: 'book', plays: 'laugh', praises: 'up', criticizes: 'down', connects: 'shake', reflects: 'bulb', link: 'link' }, SOUNDS = ['warm', 'amused', 'hopeful', 'critical', 'angry', 'sarcastic', 'worried', 'sad'];
   const signOf = k => DOES[k.does || k.maybe || (k.link && 'link')] || 'dashed'; // A post without a clear move has an icon too: it opens the panel.
   let kindsOn = true, tint = 'water', bold = 40, only = null; // `tint`: the look of the colors on the cards: ink (splotches), water or blend.
   // `only` is the set of kinds and feelings that the user chose in the legend. A post fits with one of the kinds and one of the feelings.
   try { kindsOn = localStorage.getItem('tweet-graph-kinds') !== 'off'; tint = { on: 'ink', ink: 'ink', blend: 'blend', off: false }[localStorage.getItem('tweet-graph-tint')] ?? 'water'; bold = +localStorage.getItem('tweet-graph-bold') || bold; } catch { /* storage is blocked */ }
   // A link is not a kind from the net: a pattern finds it, and the post keeps its other kind too. The net has a limit for each kind. On threads that it had not seen, 78% of the icons and 70% of the colors were right with these limits.
-  const MEANS = { asks: 'It wants an answer.', informs: 'It gives facts, news or a source.', argues: 'It gives a view with a reason.', objects: 'It doubts or corrects what somebody said.', urges: 'It wants somebody to do something.', tells: 'It tells about the life of the writer.', plays: 'It jokes or plays along.', praises: 'It judges something as good.', criticizes: 'It judges something as bad.', connects: 'It cares for the bond: thanks, wishes, sympathy.', link: 'It points to a page or a post.' };
+  const MEANS = { asks: 'It wants an answer.', informs: 'It gives facts, news or a source.', argues: 'It gives a view with a reason.', objects: 'It doubts or corrects what somebody said.', urges: 'It wants somebody to do something.', tells: 'It tells about the life of the writer.', plays: 'It jokes or plays along.', praises: 'It judges something as good.', criticizes: 'It judges something as bad.', connects: 'It cares for the bond: thanks, wishes, sympathy.', reflects: 'It thinks about something, without a fixed answer.', link: 'It points to a page or a post.' };
   let labels = {}; try { labels = JSON.parse(localStorage.getItem('tweet-graph-labels') || '{}'); for (const l of Object.values(labels)) l[0] = { question: 'asks', claim: 'informs', argument: 'argues', pushback: 'objects', advice: 'urges', story: 'tells', joke: 'plays' }[l[0]] || l[0]; } catch { /* storage is blocked */ } // Corrections by the user: post ID -> [kind, feeling].
   // The words that push an answer up: without them, its share falls.
   function because(text, group, at) {
@@ -770,6 +770,7 @@ void main() {
     quote: ['M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z', 'M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'],
     play: ['m6 3 14 9-14 9V3z'], pause: ['M8 4v16', 'M16 4v16'], left: ['m15 18-6-6 6-6'], right: ['m9 18 6-6-6-6'],
     open: ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
+    bulb: ['M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5', 'M9 18h6', 'M10 22h4'],
     help: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20', 'M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3', 'M12 17h.01'],
     claim: ['m3 11 18-5v12L3 14v-3z', 'M11.6 16.8a3 3 0 1 1-5.8-1.6'],
     hand: ['M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2', 'M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2', 'M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8', 'M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'],
@@ -844,10 +845,10 @@ void main() {
 :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; }
 * { box-sizing: border-box; }
 .back { color-scheme: light; --go: #1a66b3; --bg: #f4f4f5; --card: #fff; --text: #18181b; --dim: #62626b; --line: #d4d4d8; --edge: #a1a1aa; --accent: #4db2ff; --link: #1a66b3; --mark: #fff1b8; --like: #d01865; --repost: #0b7a4b;
-  --new: #2f7d5b; --flare: var(--accent); --hot: #fff; --warm: #a86200; --amused: #857000; --critical: #b83a8c; --angry: #c42f2f; --sarcastic: #8543cf; --worried: #00707f; --sad: #3f62b8; --hopeful: #1b7f47; --mixed: #6b6b75;
+  --new: #2f7d5b; --flare: var(--accent); --hot: #fff; --warm: #a86200; --amused: #857000; --critical: #b83a8c; --angry: #c42f2f; --sarcastic: #8543cf; --worried: #00707f; --sad: #3f62b8; --hopeful: #1b7f47;
   position: absolute; inset: 0; background: rgb(0 0 0 / .45); font: 13px/1.42 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--text); }
 .back.dark { color-scheme: dark; --bg: #17181c; --card: #24262b; --text: #ececf0; --dim: #a5a7b0; --line: #3d4048; --edge: #656975; --accent: #4aa3ef; --link: var(--accent); --mark: #57490f; --like: #ff5c9e; --repost: #35c287;
-  --new: #68b692; --warm: #f0ae48; --amused: #e0d055; --critical: #f08ac8; --angry: #ff6b6b; --sarcastic: #bb95ff; --worried: #55c3d1; --sad: #86a8ff; --hopeful: #5acb8c; --mixed: #b4b4bd; }
+  --new: #68b692; --warm: #f0ae48; --amused: #e0d055; --critical: #f08ac8; --angry: #ff6b6b; --sarcastic: #bb95ff; --worried: #55c3d1; --sad: #86a8ff; --hopeful: #5acb8c; }
 .pane { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; outline: none; }
 .bar [data-tip] { position: relative; }
 .bar [data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: 6; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px; line-height: 1.42; color: var(--card); background: var(--text); pointer-events: none; }

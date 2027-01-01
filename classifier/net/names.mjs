@@ -1,0 +1,1 @@
+export const ACTS = ['asks', 'informs', 'argues', 'objects', 'urges', 'tells', 'plays', 'praises', 'criticizes', 'connects', 'reflects'], TONES = ['warm', 'amused', 'hopeful', 'critical', 'angry', 'sarcastic', 'worried', 'sad', 'neutral'];

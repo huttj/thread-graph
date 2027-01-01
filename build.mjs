@@ -1,13 +1,13 @@
 // Makes dist/bookmarklet.txt and dist/install.html from src/graph.js.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as esbuild from 'esbuild';
 const net = readFileSync(new URL('classifier/kinds-net.js', import.meta.url), 'utf8').replace(/^export /gm, '').replace(/^\s*\/\/.*\n/gm, '');
-const mark = 'const handNet = null, KINDS = [], FEELINGS = []; /*NET*/', smallNet = readFileSync(new URL('classifier/kinds-net-small.js', import.meta.url), 'utf8'), source = readFileSync(new URL('src/graph.js', import.meta.url), 'utf8');
+const mark = 'const handNet = null, KINDS = [], FEELINGS = []; /*NET*/', foxNet = readFileSync(new URL('classifier/kinds-net-fox.js', import.meta.url), 'utf8'), source = readFileSync(new URL('src/graph.js', import.meta.url), 'utf8');
 // The number of the build goes up when the code is different from the last build. So the same code always gives the same files. build.json keeps the number.
-const made = new URL('build.json', import.meta.url), last = JSON.parse(readFileSync(made, 'utf8')), code = createHash('sha256').update([source, net, smallNet].join('\0')).digest('hex').slice(0, 16);
+const made = new URL('build.json', import.meta.url), last = JSON.parse(readFileSync(made, 'utf8')), code = createHash('sha256').update([source, net, foxNet].join('\0')).digest('hex').slice(0, 16);
 const number = last.number + (last.code !== code); if (last.code !== code) writeFileSync(made, JSON.stringify({ number, code }) + '\n');
 if (!source.includes('const MADE = 0; /*NUMBER*/')) throw new Error('no place for the number of the build');
 const graph = source.replace('const MADE = 0; /*NUMBER*/', `const MADE = ${number};`);
@@ -33,22 +33,19 @@ console.log(`dist/bookmarklet.txt: ${(link.length / 1024).toFixed(1)} KB`);
 const artifact = join(homedir(), '.codinger/artifacts/thread-graph-bookmarklet/data');
 if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet.txt'), link);
 
-// Firefox takes at most 65,536 characters for a bookmark. This version has the small net, and its code is minified and compressed.
+// Firefox takes at most 65,536 characters for a bookmark. Its net is in an image on X, and its code is minified and compressed.
 // Firefox blocks eval on X, so the code runs as a script element with the page's own nonce.
 // terser makes shorter code than esbuild here. It is in package.json: npm install.
 {
   const { minify } = await import('terser');
-  // The page about the net uses more of its answer than the graph does. This version leaves that out.
-  const cuts = [[/^const (?:NUMBERS|WORD_COUNT|INPUTS) = .*\n/gm, ''], [/HIDDEN = \[[^\]]*\], ACTS/, 'ACTS'], [/, blend = `.*`;\n/, ';\n'], [/return \{ blend, [^}]*\};/, 'return { does, sounds, act, tone, actSure: a[0], toneSure: c[0], known, felt, second, vote };'], [/, spans: r\.map\([^)]*\)/, ''], [/const \{ x, spans \}/, 'const { x }'], [/function handNet\(text\) \{.*\}\n?$/, 'const handNet = readSentence;'],
-    // One hex sign for each number of a word packs better than base64, in which the borders of the numbers move.
-    [/atob\("([^"]+)"\.replace\([^)]*\)\.replace\([^)]*\)\)/, (_, t) => `"${[...Buffer.from(t, 'base64url')].map(v => (v & 15).toString(16) + (v >> 4).toString(16)).join('')}"`], ['(b.charCodeAt(j * 3 + (d >> 1)) >> (d % 2 * 4) & 15)', 'parseInt(b[j * 6 + d], 16)'],
-    // Two decimals are enough for these numbers, and take less room.
-    [/MIX = \[\[.*\]\]/, t => t.replace(/-?\d*\.\d+/g, x => String(+(+x).toFixed(2)))]];
-  const small = cuts.reduce((t, [find, to]) => { if (typeof find === 'string' ? !t.includes(find) : t.search(find) < 0) throw new Error(`The small net has changed: ${find}`); return t.replace(find, to); }, smallNet.replace(/^export /gm, '').trim());
+  // The bookmark has the reader of the net's image and a small reserve net (classifier/net/image.mjs). The labels show when the image is there. `NET_IMAGE` is another address of it, for the tests.
+  const cuts = [[/^export const INPUTS = .*\n/m, ''], [/, spans: r\.map\([^)]*\)/, ''], [/^const IMAGE = "([^"]*)"/m, (_, url) => `const IMAGE = ${JSON.stringify(process.env.NET_IMAGE || url)}`]];
+  const fox = cuts.reduce((t, [find, to], i) => { if (i === 1) t = t.replace(/^export (?:async )?(?=function|const)/gm, x => x.replace('export ', '')); if (t.search(find) < 0) throw new Error(`The net for Firefox has changed: ${find}`); return t.replace(find, to); }, foxNet.trim());
   const shortCss = (_, a, css, z) => a + css.replace(/\/\*[^]*?\*\//g, '').replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/: /g, ':').replace(/;}/g, '}') + z;
   // The program for the graphics card, without comments and spaces.
   const shortGl = t => t.replace(/\/\/.*$/gm, '').replace(/\s+/g, ' ').replace(/ ?([-+*\/=<>?:;,(){}!&|]) ?/g, '$1');
-  const whole = graph.replace(/\/\*NOT FIREFOX\*\/[^]*?\/\*END\*\//g, '').replace(/(const CSS = `)([^]*?)(`;)/, shortCss).replace(/`(precision highp float;[^]*?)`\);/, (_, t) => `\`${shortGl(t)}\`);`).replace(mark, () => `const { handNet, ACTS: KINDS, TONES: FEELINGS } = (() => {\n${small}\nreturn { handNet, ACTS, TONES }; })();`);
+  const whole = graph.replace(/\/\*NOT FIREFOX\*\/[^]*?\/\*END\*\//g, '').replace(/(const CSS = `)([^]*?)(`;)/, shortCss).replace(/`(precision highp float;[^]*?)`\);/, (_, t) => `\`${shortGl(t)}\`);`).replace(mark, () => `let handNet = null; const [KINDS, FEELINGS, netReady] = (() => {\n${fox}\nreturn [ACTS, TONES, fetch(IMAGE).then(r => r.arrayBuffer()).then(b => readNet(b, SUM)).catch(() => makeNet(RESERVE))]; })();
+  netReady.then(net => { handNet = net; if (closed) return; for (const n of nodes.values()) n.kind = null; paintKinds(); });`);
   const { code } = await minify(whole, { ecma: 2020, toplevel: true, compress: { passes: 3, hoist_funs: true, sequences: false, unsafe_arrows: true, unsafe_methods: true } });
   // `model` guesses each bit of the code from the bytes before it, and learns from each bit. The same function packs here and unpacks in the browser: `next` gets
   // the chance of a 1 (of 65536) and returns the bit. A good guess costs little room, so this needs about 16% less than zopfli. It uses only arithmetic that is
@@ -84,8 +81,10 @@ if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet.txt'), link)
   };
   const run = (await minify(`(${unpack})('DATA','${SIGNS}',${raw.length},${model})`, { ecma: 2020, compress: { passes: 3 }, format: { quote_style: 1 } })).code.replace(/;$/, '');
   if (/[%#"\\]/.test(run.replace(SIGNS, ''))) throw new Error('A sign in the unpacker does not fit in a URL.'); // A URL decodes the % sign.
-  const fox = `javascript:${run.replace('DATA', () => t)};void 0`.replace(/ /g, '%20');
-  writeFileSync(new URL('dist/bookmarklet-firefox.txt', import.meta.url), fox); console.log(`dist/bookmarklet-firefox.txt: ${fox.length} characters of 65536`);
-  if (fox.replace(/[<>]/g, '%3C').length > 65500) throw new Error('The Firefox version is too long.'); // Firefox saves < and > as three characters.
-  if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet-firefox.txt'), fox);
+  const out = `javascript:${run.replace('DATA', () => t)};void 0`.replace(/ /g, '%20');
+  writeFileSync(new URL('dist/bookmarklet-firefox.txt', import.meta.url), out); console.log(`dist/bookmarklet-firefox.txt: ${out.length} characters of 65536`);
+  if (out.replace(/[<>]/g, '%3C').length > 65500) throw new Error('The Firefox version is too long.'); // Firefox saves < and > as three characters.
+  if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet-firefox.txt'), out);
+  // The website has both bookmarklets too.
+  for (const f of ['bookmarklet.txt', 'bookmarklet-firefox.txt']) copyFileSync(new URL(`dist/${f}`, import.meta.url), new URL(`site/${f}`, import.meta.url));
 }

@@ -1,5 +1,5 @@
 // A local copy of X's thread API with an invented thread. Replies come in pages, and nested replies are hidden, as on X.
-import http from 'node:http';
+import http from 'node:http'; import { readFileSync } from 'node:fs';
 export const N = +process.env.N || 160;
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 export const people = ['Ada', 'Bo', 'Cy', 'Dee', 'Eli', 'Fay'];
@@ -46,6 +46,7 @@ export const server = http.createServer(async (req, res) => {
     res.setHeader('content-type', 'text/javascript');
     return res.end(`void {a(e){e.exports={queryId:"Other",operationName:"Likes",operationType:"query",metadata:{featureSwitches:["no"],fieldToggles:[]}}},b(e){e.exports={queryId:"Scr-1_pt",operationName:"TweetDetail",operationType:"query",metadata:{featureSwitches:["flag_a","flag_b"],fieldToggles:["withC"]}}}}`);
   }
+  if (url.pathname === '/net.png') { res.setHeader('content-type', 'image/png'); return process.env.NO_IMAGE ? (res.statusCode = 404, res.end()) : res.end(readFileSync(new URL('../dist/net.png', import.meta.url))); } // The image of the net.
   if (!url.pathname.includes('/graphql/')) {
     res.setHeader('set-cookie', ['ct0=test', 'twid=u']);
     res.setHeader('content-type', 'text/html');

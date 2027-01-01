@@ -1,10 +1,10 @@
-# teacher3.py with the ten moves (data4.py). Trains a language model on our labels, and saves its answers for all texts. One run for each fold: it never sees the threads of that fold.
+# teacher3.py with the eleven moves (data4.py). Trains a language model on our labels, and saves its answers for all texts. One run for each fold: it never sees the threads of that fold.
 # Saves each fold when it is done, so a second start continues. Fold 4 uses all threads (for the final net).
 import json,time,os,sys,hashlib,numpy as np,torch,torch.nn as nn,torch.nn.functional as F
 from transformers import AutoTokenizer,AutoModel
 sys.path.insert(0,'net');from data4 import D,AT,SECOND,fold,label
 O='../.codinger/net/teacher4/';os.makedirs(O,exist_ok=True)
-EX=json.load(open('../.codinger/net/extra.json'))[:150000];key='x'+hashlib.md5((open(__file__).read()+open('net/data3.py').read()+open('net/data4.py').read()+json.dumps({str(k):v for k,v in __import__('data4').READ.items()})+json.dumps(SECOND)+json.dumps([[r['text'],r['y'],r.get('at')] for r in D if r['set'] in('own','real')])).encode()).hexdigest()[:8]
+EX=json.load(open('../.codinger/net/extra.json'))[:150000];key='x'+hashlib.md5((open(__file__).read()+open('net/data3.py').read()+open('net/data4.py').read()+json.dumps({str(k):v for k,v in __import__('data4').READ.items()})+json.dumps(SECOND)+open('../.codinger/net/relabel.json').read()+json.dumps([[r['text'],r['y'],r.get('at')] for r in D if r['set'] in('own','real')])).encode()).hexdigest()[:8]
 N='cardiffnlp/twitter-roberta-base-sentiment-latest';tok=AutoTokenizer.from_pretrained(N);dev='mps' if torch.backends.mps.is_available() else 'cpu';t0=time.time()
 import re
 ids=[tok(re.sub(r'https?://\S+','http',re.sub(r'@\w+','@user',r['text'])),truncation=True,max_length=96)['input_ids'] for r in D]
@@ -34,7 +34,7 @@ for f in range(5):
         for g,l in zip(opt.param_groups,base):g['lr']=l*s
         z=net(*batch(ix));v=[k for k,i in enumerate(ix) if D[i]['y']];L=-(torch.stack([target(D[ix[k]]['y'],6) for k in v]).to(dev)*F.log_softmax(z[v,:6],1)).sum()/len(ix);j=[k for k,i in enumerate(ix) if D[i].get('at')]
         if j:
-            for a,b,q in((6,16,0),(16,26,1)):L=L-(torch.stack([torch.tensor(label(int(ix[k]),q))*.95+.005 for k in j]).to(dev)*F.log_softmax(z[j,a:b],1)).sum(1).sum()/len(ix)*1.5
+            for a,b,q in((6,17,0),(17,26,1)):L=L-(torch.stack([torch.tensor(label(int(ix[k]),q))*.95+.005 for k in j]).to(dev)*F.log_softmax(z[j,a:b],1)).sum(1).sum()/len(ix)*1.5
         opt.zero_grad();L.backward();nn.utils.clip_grad_norm_(net.parameters(),1);opt.step()
         if time.time()-last>30:last=time.time();print(f'[progress] fold {f+1}/5, training {n}/{len(B)} ({100*n//len(B)}%), {last-t0:.0f}s elapsed',flush=True)
     net.eval();P=np.zeros((len(ids),26),'f4');o=np.argsort([len(x) for x in ids])
@@ -44,6 +44,6 @@ for f in range(5):
             if k//256%300==0:print(f'[progress] fold {f+1}/5, labels {k}/{len(o)} ({100*k//len(o)}%), {time.time()-t0:.0f}s elapsed',flush=True)
     np.save(path+'.tmp.npy',P.astype('f2'));os.replace(path+'.tmp.npy',path)
     if f<4:
-        for n,te,Y in(('old threads, first labels',[i for i in SECOND if fold[D[i]['g']]==f],AT),('old threads, new labels',[i for i in SECOND if fold[D[i]['g']]==f],SECOND),('new threads',[i for i,r in enumerate(D) if r['set']=='real' and r['y'] is None and fold[r['g']]==f],AT)):print(f"fold {f} {n}: {len(te)} unseen replies: does {np.mean([P[i,6:16].argmax() in Y[i][0] for i in te]):.3f} sounds {np.mean([P[i,16:].argmax() in Y[i][1] for i in te]):.3f}, {time.time()-t0:.0f}s",flush=True)
+        for n,te,Y in(('old threads, first labels',[i for i in SECOND if fold[D[i]['g']]==f],AT),('old threads, new labels',[i for i in SECOND if fold[D[i]['g']]==f],SECOND),('new threads',[i for i,r in enumerate(D) if r['set']=='real' and r['y'] is None and fold[r['g']]==f],AT)):print(f"fold {f} {n}: {len(te)} unseen replies: does {np.mean([P[i,6:17].argmax() in Y[i][0] for i in te]):.3f} sounds {np.mean([P[i,17:].argmax() in Y[i][1] for i in te]):.3f}, {time.time()-t0:.0f}s",flush=True)
     del net,opt
 print('done',key)

@@ -1,0 +1,2 @@
+// https://threadgraph.app: the files in site/, without a server program. `npx wrangler deploy` publishes them.
+{ "name": "threadgraph", "compatibility_date": "2026-12-01", "workers_dev": false, "assets": { "directory": "./site" }, "routes": [{ "pattern": "threadgraph.app", "custom_domain": true }] }

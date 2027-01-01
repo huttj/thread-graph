@@ -1,4 +1,4 @@
-# student4.py with the ten moves (data4.py, teacher4.py).
+# student4.py with the eleven moves (data4.py, teacher4.py).
 # student3.py with the four newer threads (arm=new) or with the current data (arm=old). Small nets that learn from the teacher's answers for 613,000 texts. The four folds of teacher.py. Usage: student2.py net=bag|vote|both d=12 hid=48 words=5000 pairs=2000
 import json,sys,glob,time,copy,collections,os,numpy as np,torch,torch.nn as nn,torch.nn.functional as F
 V=dict(a.split('=') for a in sys.argv[1:]);g=lambda k,d:type(d)(V.get(k,d));name=' '.join(sys.argv[1:]);torch.set_num_threads(g('threads',2));t0=time.time()
@@ -21,8 +21,15 @@ def vocabulary():
 vocab=vocabulary();A=np.zeros((len(toks),MAX),'i4')
 for i,t in enumerate(toks):
     t=t[:READ];z=[vocab.get(w,1) for w in t]+([vocab[q] for q in (a+' '+b for a,b in zip(t,t[1:])) if q in vocab] if kind in('bag','vote','named') else []);z=z[:MAX] or [1];A[i,:len(z)]=z
-A=torch.tensor(A,dtype=torch.long);X=torch.tensor(X);PART=((0,10),(10,20))
-ACTS='asks informs argues objects urges tells plays praises criticizes connects'.split();TONES='warm amused hopeful critical angry sarcastic worried sad mixed neutral'.split()
+END=g('end',0);A2=None;evocab={} # end=1500: the words of the last sentence vote once more, with votes of their own (net/ends.mjs).
+if END:
+    ends=[l.split(' ') if l else [] for l in open(P+'ends.txt',encoding='utf8').read().split('\n')];assert len(ends)==len(toks);c=collections.Counter()
+    for i in pool:c.update(set(ends[i]))
+    evocab={w:k+2 for k,w in enumerate([w for w,_ in c.most_common() if w not in people][:END])};A2=np.zeros((len(toks),40),'i4')
+    for i,t in enumerate(ends):A2[i,:len(t)]=[evocab.get(w,1) for w in t]
+    A2=torch.tensor(A2,dtype=torch.long)
+A=torch.tensor(A,dtype=torch.long);X=torch.tensor(X);PART=((0,11),(11,20))
+ACTS='asks informs argues objects urges tells plays praises criticizes connects reflects'.split();TONES='warm amused hopeful critical angry sarcastic worried sad neutral'.split()
 PC={int(k):v for k,v in json.load(open(P+'pieces.json')).items()};rank=g('rank',0)
 J=json.load(open(P+'fancy.json'));W10=torch.tensor(J['W1'],dtype=torch.float);O={a:J['W2'][k] for k,a in enumerate(J['acts']+J['tones'])};hn=J['hidden']
 def row(base=None,**k):
@@ -30,11 +37,12 @@ def row(base=None,**k):
     for a,b in k.items():v[hn.index(a.replace('_',' ')) if a!='bias' else 18]+=b
     return v
 # The start values of the 20 answers: the hand-made ones where they exist, and new ones by hand.
-W20=torch.tensor([row('question'),row('claim'),row(gives_a_reason=2,states_a_fact=1,sees_danger=.5,sees_hope=.5),row('pushback'),row('advice'),row('story'),row(**{'friendly + trouble':1}),row(honest_praise=2.5),row(plain_insult=2.5,points_a_finger=1),row(honest_praise=1),
- row('warm'),row(**{'not + bad':.5}),row('hopeful'),row('cold'),row(plain_insult=2,angry_question=2,points_a_finger=2,honest_praise=-2),row('sarcastic'),row('worried'),row(sees_danger=1),row('mixed'),row('neutral')],dtype=torch.float);LK=g('lk',.001);NOLINK=torch.arange(20)==8
+W20=torch.tensor([row('question'),row('claim'),row(gives_a_reason=2,states_a_fact=1,sees_danger=.5,sees_hope=.5),row('pushback'),row('advice'),row('story'),row(**{'friendly + trouble':1}),row(honest_praise=2.5),row(plain_insult=2.5,points_a_finger=1),row(honest_praise=1),row(gives_a_reason=.5,doubts_it=.5),
+ row('warm'),row(**{'not + bad':.5}),row('hopeful'),row('cold'),row(plain_insult=2,angry_question=2,points_a_finger=2,honest_praise=-2),row('sarcastic'),row('worried'),row(sees_danger=1),row('neutral')],dtype=torch.float);LK=g('lk',.001);NOLINK=torch.arange(20)==8
 class Net(nn.Module):
     def __init__(s):
         super().__init__();s.d=nn.Dropout(g('drop',.1));e=rank or 20;s.e=nn.Embedding(len(vocab)+2,e,padding_idx=0);nn.init.normal_(s.e.weight,0,.1);s.e.weight.data[0]=0
+        if END:s.e2=nn.Embedding(len(evocab)+2,20,padding_idx=0);nn.init.normal_(s.e2.weight,0,.05);s.e2.weight.data[0]=0
         if kind=='vote':s.h=nn.Linear(31,H);s.o=nn.Linear(H,20)
         elif kind=='named':
             s.a=nn.Parameter(W10.clone());s.b=nn.Parameter(W20.clone())
@@ -46,8 +54,11 @@ class Net(nn.Module):
             s.h=nn.Linear(31+2*d,H);s.more=nn.ModuleList();s.o=nn.Linear(H,20)
         else:
             s.h=nn.Linear(31+2*d,H);s.more=nn.ModuleList(nn.Linear(H,H) for _ in range(deep));s.o=nn.Linear(H,20)
+    def ends(s,a):
+        if s.training:a=torch.where((torch.rand(a.shape)<.06)&(a>0),1,a)
+        m=(a>0)[...,None];return (s.e2(a)*m).sum(1)/m.sum(1).clamp(min=1).sqrt()
     def forward(s,ix,given=None):
-        a,Xs=(A[ix],X[ix]) if given is None else given;n=max(1,int((a>0).sum(1).max()));a=a[:,:n]
+        a,Xs=(A[ix],X[ix]) if given is None else given[:2];n=max(1,int((a>0).sum(1).max()));a=a[:,:n]
         if s.training:a=torch.where((torch.rand(a.shape)<.06)&(a>0),1,a)
         m=(a>0)[...,None];E=s.e(a)
         if kind=='conv':
@@ -58,7 +69,7 @@ class Net(nn.Module):
             for c in s.c:E=c(E,src_key_padding_mask=a==0)
         u=(E*m).sum(1)/m.sum(1).sqrt()
         if kind=='named':
-            h=F.relu(Xs@s.a[:,:-1].T+s.a[:,-1]);u=u@s.f if rank else u;z=u*3+s.d(h)@s.b[:,:-1].T+s.b[:,-1];return z if LINK else z.masked_fill(NOLINK,-30.)
+            h=F.relu(Xs@s.a[:,:-1].T+s.a[:,-1]);u=u@s.f if rank else u;u=u+s.ends(A2[ix] if given is None else given[2]) if END else u;z=u*3+s.d(h)@s.b[:,:-1].T+s.b[:,-1];return z if LINK else z.masked_fill(NOLINK,-30.)
         if kind=='vote':return u*3+s.o(s.d(F.relu(s.h(X[ix]))))
         h=F.relu(s.h(s.d(torch.cat([u,E.masked_fill(~m,-1e4).amax(1),X[ix]],1))))
         for l in s.more:h=h+F.relu(l(s.d(h)))
@@ -84,7 +95,7 @@ def train(net,ix,epochs,lr,rng,W,bs,hw):
 def rounded(net):
     n=copy.deepcopy(net)
     for k,p in n.named_parameters():
-        if k=='e.weight':s=p.data.abs().amax(0).clamp(max=p.data.abs().flatten().kthvalue(int(p.numel()*.998)).values)/7;p.data=torch.clamp(torch.round(p.data/s),-7,7)*s
+        if k in('e.weight','e2.weight'):s=p.data.abs().amax(0).clamp(max=p.data.abs().flatten().kthvalue(int(p.numel()*.998)).values)/7;p.data=torch.clamp(torch.round(p.data/s),-7,7)*s
         else:s=p.data.abs().max()/127;p.data=torch.round(p.data/s)*s
     return n
 def answers(f): # The large net's answers. The current one never saw the newer threads, so they get empty rows, which nothing uses.
@@ -113,5 +124,5 @@ def score(Q,R):
     for q,(a,b) in enumerate(PART):
         p=Q[:,a:b];y=[AT[i][q] for i in R];top=p.argsort(1,descending=True);hit=np.mean([int(t[0]) in v for t,v in zip(top,y)]);two=np.mean([v[0] in t[:2].tolist() for t,v in zip(top,y)]);o.append(f"{'does' if q==0 else 'sounds'} {hit:.3f} (in two {two:.3f})")
         for lim in (.4,.5):
-            m=(p.argmax(1)!=(9 if q else 99))&(p.amax(1)>=lim);k=[j for j in range(len(R)) if m[j]];o.append(f"{lim}: {len(k)/len(R):.2f} right {np.mean([int(top[j][0]) in y[j] for j in k]):.2f}")
+            m=(p.argmax(1)!=(8 if q else 99))&(p.amax(1)>=lim);k=[j for j in range(len(R)) if m[j]];o.append(f"{lim}: {len(k)/len(R):.2f} right {np.mean([int(top[j][0]) in y[j] for j in k]):.2f}")
     return ' '.join(o)

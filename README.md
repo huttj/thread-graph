@@ -9,7 +9,7 @@ A bookmarklet that shows a thread on X as a graph. You can pan, zoom, search and
 ## What it does
 
 - It loads the replies of the thread, and pauses after about 150 posts until you press Continue. The thread that you opened comes first, from the top down. A right click on a post can load the thread below it first, look for new replies in it, or copy the post.
-- It marks what each post does (asks, informs, argues, objects, urges, tells, plays, praises, criticizes, connects) and how it sounds (warm, amused, critical, angry and others). A small neural net in the bookmarklet does this. No text leaves your browser for it.
+- It marks what each post does (asks, informs, argues, objects, urges, tells, plays, praises, criticizes, connects, reflects) and how it sounds (warm, amused, critical, angry and others). A small neural net in the bookmarklet does this. No text leaves your browser for it.
 - It paints the feelings of each post on its card, as watercolor, splotches or a gradient. On a longer post, the color stands near the words that cause it. A click on the icon of a post shows a radar graph, and you can correct the label.
 - A double click on a post zooms to it, and a double click on its first row closes the branch below it.
 - Drafts draw their Markdown while you type. X gets its own bold and italic with Premium, and letters that look the same without it.
@@ -53,12 +53,12 @@ node test/firefox.mjs               # needs Firefox
 
 - `src/graph.js`: all the code of the graph
 - `build.json`: the number of the build, which the graph shows in its corner. `build.mjs` raises it when the code changes.
-- `classifier/kinds-net.js`, `kinds-net-small.js`: the two nets. `build.mjs` puts the first one into the version for Chrome and the small one into the version for Firefox, which allows only 65,536 characters.
+- `classifier/kinds-net.js`: the net, in the version for Chrome. Firefox allows only 65,536 characters for a bookmark, so there the same net comes from an image in a post on X (`site/net/net.png`; https://threadgraph.app/net/ opens it). `kinds-net-fox.js` reads it: the image holds only numbers and words, and the graph accepts only the image with the right checksum. Without the image, a much smaller net names only what it is very sure of.
 - `classifier/net/`: the scripts that train them. The real replies that they also use are not in this repository, so the scripts do not run as they are.
 
 ## How the net learned
 
-A large model ([twitter-roberta-base-sentiment-latest](https://huggingface.co/cardiffnlp/twitter-roberta-base-sentiment-latest)) learned from labelled texts, and the small nets learned from its answers. The texts: invented posts (`classifier/data/`), [GoEmotions](https://github.com/google-research/google-research/tree/master/goemotions), [TweetEval](https://github.com/cardiffnlp/tweeteval), Sentiment140, and about 1,200 real replies. The nets hold weights for words and pairs of words, not the texts.
+A large model ([twitter-roberta-base-sentiment-latest](https://huggingface.co/cardiffnlp/twitter-roberta-base-sentiment-latest)) learned from labelled texts, and the net learned from its answers. The texts: invented posts (`classifier/data/`), [GoEmotions](https://github.com/google-research/google-research/tree/master/goemotions), [TweetEval](https://github.com/cardiffnlp/tweeteval), Sentiment140, and about 1,200 real replies. The net holds weights for words and pairs of words, not the texts.
 
 ## License
 
