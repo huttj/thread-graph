@@ -27,7 +27,7 @@ export const IMAGE = ${JSON.stringify(url)}, SUM = '${sum}', RESERVE = ${JSON.st
 mkdirSync(new URL('../../site/net/', import.meta.url), { recursive: true }); writeFileSync(new URL('../../site/net/net.png', import.meta.url), png);
 writeFileSync(new URL('../../site/net/reader.js', import.meta.url), `// The reader of the net's image, the same as in the bookmark for Firefox. Made by classifier/net/image.mjs: do not edit it by hand.
 ${read('../hand-net.js').split('// Each hidden neuron:')[0].replace(/^\/\/.*\n/gm, '')}
-${read('names.mjs')}${[read('tokens.mjs'), read('last.mjs'), read('reader.mjs')].map(t => t.replace(/^import .*\n/gm, '')).join('')}
+${read('names.mjs')}${[read('tokens.mjs'), read('last.mjs'), read('pieces.mjs'), read('reader.mjs')].map(t => t.replace(/^import .*\n/gm, '')).join('')}
 export const HIDDEN = ${JSON.stringify(json('fancy.json').hidden)}, SUM = '${sum}', VERSION = ${read('../../src/graph.js').match(/const BUILD = (\d+)/)[1]};
 `);
 // The net from the image must give the same answers as the one for Chrome.
