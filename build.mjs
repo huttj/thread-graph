@@ -1,10 +1,16 @@
 // Makes dist/bookmarklet.txt and dist/install.html from src/graph.js.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as esbuild from 'esbuild';
 const net = readFileSync(new URL('classifier/kinds-net.js', import.meta.url), 'utf8').replace(/^export /gm, '').replace(/^\s*\/\/.*\n/gm, '');
-const mark = 'const handNet = null, KINDS = [], FEELINGS = []; /*NET*/', graph = readFileSync(new URL('src/graph.js', import.meta.url), 'utf8');
+const mark = 'const handNet = null, KINDS = [], FEELINGS = []; /*NET*/', smallNet = readFileSync(new URL('classifier/kinds-net-small.js', import.meta.url), 'utf8'), source = readFileSync(new URL('src/graph.js', import.meta.url), 'utf8');
+// The number of the build goes up when the code is different from the last build. So the same code always gives the same files. build.json keeps the number.
+const made = new URL('build.json', import.meta.url), last = JSON.parse(readFileSync(made, 'utf8')), code = createHash('sha256').update([source, net, smallNet].join('\0')).digest('hex').slice(0, 16);
+const number = last.number + (last.code !== code); if (last.code !== code) writeFileSync(made, JSON.stringify({ number, code }) + '\n');
+if (!source.includes('const MADE = 0; /*NUMBER*/')) throw new Error('no place for the number of the build');
+const graph = source.replace('const MADE = 0; /*NUMBER*/', `const MADE = ${number};`);
 if (!graph.includes(mark)) throw new Error('no place for the net');
 const src = graph.replace(mark, () => `const { handNet, ACTS: KINDS, TONES: FEELINGS } = (() => {\n${net}\nreturn { handNet, ACTS, TONES }; })();`);
 new Function(src); // Stops the build on a syntax error.
@@ -20,6 +26,7 @@ a.b{display:inline-block;padding:6px 12px;border-radius:4px;background:#1a73c7;c
 <h1>Thread graph</h1><ol><li>Show the bookmarks bar (Cmd+Shift+B in Chrome).</li><li>Drag this button to the bar: <a class="b" href="${attr}">Thread graph</a></li>
 <li>Open a post on x.com, then click the bookmark.</li></ol>
 <p>Drag or scroll to move. Pinch, or hold Space and scroll, to zoom. Press / to search. Escape takes away the newest filter, and Back closes the graph. Double click a post to zoom to it, or its first row to close its branch. Click a name to mark all posts by that author. Shift+click or Shift+drag selects posts, and a right click copies the selected ones. Without a selection, a right click on a post loads or refreshes its thread, or copies the post. An icon shows what a post does, and a color shows how it sounds: a small neural net guesses both. Color the cards paints the feelings on them. Press a kind in the legend to find its posts. Drag over the text of a post to write a note, also with pasted pictures: Reply and Quote start with the passage and your note.</p></html>`);
+console.log(`build ${number}`);
 console.log(`dist/bookmarklet.txt: ${(link.length / 1024).toFixed(1)} KB`);
 
 // The artifact that Codinger shows reads its own copy of the bookmarklet.
@@ -37,7 +44,7 @@ if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet.txt'), link)
     [/atob\("([^"]+)"\.replace\([^)]*\)\.replace\([^)]*\)\)/, (_, t) => `"${[...Buffer.from(t, 'base64url')].map(v => (v & 15).toString(16) + (v >> 4).toString(16)).join('')}"`], ['(b.charCodeAt(j * 3 + (d >> 1)) >> (d % 2 * 4) & 15)', 'parseInt(b[j * 6 + d], 16)'],
     // Two decimals are enough for these numbers, and take less room.
     [/MIX = \[\[.*\]\]/, t => t.replace(/-?\d*\.\d+/g, x => String(+(+x).toFixed(2)))]];
-  const small = cuts.reduce((t, [find, to]) => { if (typeof find === 'string' ? !t.includes(find) : t.search(find) < 0) throw new Error(`The small net has changed: ${find}`); return t.replace(find, to); }, readFileSync(new URL('classifier/kinds-net-small.js', import.meta.url), 'utf8').replace(/^export /gm, '').trim());
+  const small = cuts.reduce((t, [find, to]) => { if (typeof find === 'string' ? !t.includes(find) : t.search(find) < 0) throw new Error(`The small net has changed: ${find}`); return t.replace(find, to); }, smallNet.replace(/^export /gm, '').trim());
   const shortCss = (_, a, css, z) => a + css.replace(/\/\*[^]*?\*\//g, '').replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/: /g, ':').replace(/;}/g, '}') + z;
   // The program for the graphics card, without comments and spaces.
   const shortGl = t => t.replace(/\/\/.*$/gm, '').replace(/\s+/g, ' ').replace(/ ?([-+*\/=<>?:;,(){}!&|]) ?/g, '$1');

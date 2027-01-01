@@ -345,7 +345,7 @@ try {
     await c.evaluate(`window.__tweetGraph.select('1006', false)`); await c.sleep(400); assert.ok(Math.abs(await inside(`return s.querySelector('.card.on').getBoundingClientRect().left`) - spot) < 1);
     await c.evaluate(`window.__tweetGraph.select('${deep[0]}', false)`); await c.sleep(400);
     await c.evaluate(`window.__tweetGraph.select('1000')`); await c.sleep(400);
-    const place = async id => { const g = JSON.parse(await inside(`const g = window.__tweetGraph.state(); return JSON.stringify([s.querySelector('.world').style.transform, g.cards.find(x => x.id === '${id}')])`)); const m = g[0].match(/-?[\d.]+/g).map(Number); return [m[0] + g[1].x * m[2], m[1] + g[1].y * m[2]]; };
+    const place = async id => { const g = JSON.parse(await inside(`const g = window.__tweetGraph.state(); return JSON.stringify([s.querySelector('.world').style.transform, g.cards.find(x => x.id === '${id}')])`)); const m = g[0].match(/-?[\d.]+/g).map(Number).slice(1); return [m[0] + g[1].x * m[3], m[1] + g[1].y * m[3]]; };
     const was = await place(deep[0]);
     // Looks at each frame, because a move that ends in the right place can still show.
     const drift = await inside(`return new Promise(done => {

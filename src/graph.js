@@ -326,6 +326,7 @@
   // The author of this tool announces new versions as replies below one post on X. Only replies by the account that wrote that post count.
   // "Thread Graph 12: text" announces version 12, and "Thread Graph: text" is a message. The graph shows the text and a link, and never runs anything from a post.
   // The browser remembers the ID of each reply that the user has hidden, so each one shows until then, and never again.
+  const MADE = 0; /*NUMBER*/ // build.mjs puts the number of the build here. It goes up with each change of the code, also when the version (BUILD) stays.
   const BUILD = 18, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
   const answerTo = id => `https://x.com/intent/post?in_reply_to=${id}`;
   let newsAt = 0, newsList = [];
@@ -850,6 +851,7 @@ void main() {
 .bar .count { margin-left: auto; min-width: 0; display: flex; } .bar .count[data-tip]:hover::after { left: auto; right: 0; width: 270px; padding: 4px 8px; white-space: normal; }
 .status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
 .news { position: absolute; left: 16px; bottom: 16px; z-index: 4; width: 320px; max-width: calc(100% - 32px); padding: 10px 12px; background: var(--card); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 6px 24px rgb(0 0 0 / .3); overflow-wrap: anywhere; }
+/*NOT FIREFOX*/.made { position: absolute; right: 8px; bottom: 5px; font-size: 11px; color: var(--dim); opacity: .6; pointer-events: none; }/*END*/
 .news b { display: block; margin: 0 26px 3px 0; } .news .row { display: flex; flex-direction: row-reverse; gap: 6px; margin-top: 8px; }
 .news .pic { display: block; width: 100%; height: auto; margin: 6px 0; padding: 0; border: none; } .news .pic img { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 4px; }
 .news .go { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px; background: var(--go); color: #fff; font-weight: 600; } .news .go:hover { background: color-mix(in srgb, var(--go) 85%, #000); text-decoration: none; }
@@ -863,7 +865,7 @@ input { width: 200px; padding: 0 8px; }
 input::placeholder { color: var(--dim); opacity: 1; }
 [hidden] { display: none !important; }
 .icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.view { background: var(--bg); will-change: transform; user-select: none; -webkit-user-select: none; position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; }
+.view { background: var(--bg); user-select: none; -webkit-user-select: none; position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; }
 .view.space, .view.space * { cursor: grab !important; }
 .view.drag, .view.drag * { cursor: grabbing !important; }
 .view.boxing, .view.boxing * { cursor: crosshair !important; }
@@ -872,6 +874,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; fill: none; stroke: var(--edge); stroke-width: 1.5; }
 .edges path { vector-effect: non-scaling-stroke; }
+.edges .quotes { opacity: .5; }
 .edges .faded { opacity: .22; }
 .edges .path { stroke: var(--accent); stroke-width: 3; }
 .card { position: absolute; left: 0; top: 0; width: 280px; padding: 8px 10px 6px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
@@ -967,7 +970,7 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .foot .heart:hover, .foot .heart.done { color: var(--like); } .foot .repost:hover, .foot .repost.done { color: var(--repost); } .foot .bookmark.done { color: var(--link); }
 .foot .heart.done .icon, .foot .bookmark.done .icon { fill: currentColor; }
 .foot button > span:empty { display: none; }
-.tiny .foot, .tiny .time { visibility: hidden; } .tiny .card { border-radius: 0; } /* Round corners with a clear border need most of the time of a frame, and are smaller than a pixel here. */
+.tiny .foot, .tiny .time, .tiny .does { visibility: hidden; } .tiny .card, .tiny .card * { border-radius: 0; } /* Round corners and icons need most of the time of a frame, and are too small to see here. */
 .foot button:disabled { opacity: .5; cursor: default; }
 .told { position: absolute; right: 8px; bottom: 38px; z-index: 3; padding: 3px 8px; border-radius: 4px; color: var(--card); background: var(--text); font-size: 12px; pointer-events: none; }
 .menu { position: absolute; bottom: 38px; z-index: 3; display: flex; flex-direction: column; padding: 3px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 16px rgb(0 0 0 / .2); }
@@ -1028,7 +1031,7 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
   const ib = (name, label, fn) => el('button', { 'aria-label': label, onclick: fn }, icon(name));
   const edges = document.createElementNS(SVG, 'svg'); edges.setAttribute('class', 'edges');
   const allEdges = document.createElementNS(SVG, 'path'), pathEdges = document.createElementNS(SVG, 'path'), fadedEdges = document.createElementNS(SVG, 'path'), quoteEdges = document.createElementNS(SVG, 'path');
-  quoteEdges.setAttribute('stroke-dasharray', '6 5');
+  quoteEdges.setAttribute('class', 'quotes'); // No dashes: many long lines with dashes stopped a zoom for half a second.
   pathEdges.setAttribute('class', 'path'); fadedEdges.setAttribute('class', 'faded'); edges.append(fadedEdges, allEdges, quoteEdges, pathEdges);
   const legend = el('div', { className: 'legend', hidden: true, role: 'group', 'aria-label': 'Kinds of posts' });
   const kindsBtn = el('button', { onclick: () => { kindsOn = !kindsOn; only = null; try { localStorage.setItem('tweet-graph-kinds', kindsOn ? 'on' : 'off'); } catch { /* storage is blocked */ } refilter(); } }, icon('shapes')); kindsBtn.setAttribute('aria-label', 'Kinds of posts'); kindsBtn.setAttribute('data-tip', 'Kinds of posts');
@@ -1037,7 +1040,7 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
   const tipped = b => { b.setAttribute('data-tip', b.getAttribute('aria-label')); return b; };
   const copyBtn = tipped(ib('copy', 'Copy the posts as text', () => openCopy()));
   const world = el('div', { className: 'world' }, edges);
-  const view = el('div', { className: 'view' }, world);
+  const view = el('div', { className: 'view' }, /*NOT FIREFOX*/el('div', { className: 'made' }, `v${BUILD} · build ${MADE}`), /*END*/world); // The label stands behind the cards.
   const newBtn = el('button', { className: 'fresh', hidden: true, onclick: () => showNew(!newOnly) }, 'new'), seenBtn = tipped(ib('check', 'Mark all as seen', () => { for (const n of nodes.values()) n.fresh = false; showNew(false); })); newBtn.setAttribute('data-tip', 'Replies since you last opened this thread');
   const pane = el('div', { className: 'pane', tabIndex: -1, role: 'dialog', 'aria-label': 'Thread graph' },
     el('div', { className: 'bar' }, backBtn, find, filterBtn, peopleBtn, kindsBtn, newBtn, seenBtn, clearBtn, byBtn, pickBtn, countEl, moreBtn,
@@ -2300,8 +2303,8 @@ if (!n.el) continue;
     const t = performance.now(); refresh(); view.offsetHeight; // Reads the size, so that the time includes the browser's layout.
     nextRefresh = performance.now() + Math.min(1000, (performance.now() - t) * 9);
   }
-  // Writes only to a card that has moved.
-  const setPlace = n => { const t = `translate(${n.x}px, ${n.y}px)`; if (n.placed !== t) n.el.style.transform = n.placed = t; };
+  // Writes only to a card that has moved. Not with `transform`: Chrome sorts all transforms, clips and icons in the view into layers again in each frame of a move.
+  const setPlace = n => { const t = `${n.x} ${n.y}`; if (n.placed !== t) { n.placed = t; n.el.style.left = `${n.x}px`; n.el.style.top = `${n.y}px`; } };
   const measure = n => { if (n.el.hidden) return n.h; n.el.style.contentVisibility = ''; n.out = undefined; recheck = true; return n.el.offsetHeight; }; // A card outside the view has no layout of its own.
   function refresh(keep) {
     clearTimeout(soon); soon = 0;
@@ -2493,12 +2496,12 @@ else placeFan(u, top);
   const camera = { x: 0, y: 0, s: 1, set: false };
   let shown = [], selected = null, moved = false, frame = 0;
 
-  // The graph has one fixed layer of its own (.view). A switch of layers during a move made the page below flash for one frame.
+  // The graph has one fixed layer of its own (.world). A switch of layers during a move made the page below flash for one frame.
   let drawnAt = '';
   const paintCamera = () => {
     const now = `${camera.x} ${camera.y} ${camera.s}`; if (now === drawnAt) return;
     drawnAt = now;
-    view.classList.toggle('tiny', camera.s < 0.22); view.classList.toggle('far', camera.s < 0.5); world.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.s})`; };
+    view.classList.toggle('tiny', camera.s < 0.3); view.classList.toggle('far', camera.s < 0.5); world.style.transform = `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.s})`; }; // In 3D, the graph is a picture that the graphics card moves. `will-change` would do that too, but it makes small text rough.
   const MARGIN = 500, checked = { x: 1e9, y: 0, s: 1 }; let recheck = true;
   const viewBox = m => ({ l: (-m - camera.x) / camera.s, t: (-m - camera.y) / camera.s, r: (view.clientWidth + m - camera.x) / camera.s, b: (view.clientHeight + m - camera.y) / camera.s });
   const isOut = (n, v) => n.x > v.r || n.x + W < v.l || n.y > v.b || n.y + n.h < v.t;

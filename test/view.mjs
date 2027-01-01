@@ -19,10 +19,12 @@ try {
   await esc(); assert.equal(await inside(`return s.querySelectorAll('.card.by, .card.on').length`), 0, 'no name and no post is selected'); assert.equal(await layout(), plain, 'the graph stands as at the start');
   // Nothing is left to take away: Escape shows the whole graph.
   await esc(); const l = await inside(`const v = s.querySelector('.view').getBoundingClientRect(); return [...s.querySelectorAll('.card')].every(x => { const r = x.getBoundingClientRect(); return r.left >= v.left - 1 && r.right <= v.right + 1 && r.bottom <= v.bottom + 1; })`); assert.equal(l, true, 'the last Escape shows the whole graph');
+  // The corner shows the version and the number of the build.
+  { const { number } = JSON.parse(readFileSync(new URL('../build.json', import.meta.url), 'utf8')); assert.match(await inside(`return s.querySelector('.made').textContent`), new RegExp(`^v\\d+ · build ${number}$`)); }
   // While the cards slide to new places, each card that shows is where the graph has it, also one that comes from outside the view.
   const wrong = await c.evaluate(`(async () => { const g = window.__tweetGraph, s = [...document.body.children].find(e => e.shadowRoot).shadowRoot, bad = new Set(); let frames = 0;
     const byId = new Map([...s.querySelectorAll('.card')].map(x => [x.querySelector('.time a')?.href.split('/').pop(), x])), ids = g.state().cards.filter(x => byId.has(x.id)).map(x => x.id);
-    const check = () => { for (const x of g.state().cards) { const e = byId.get(x.id); if (!e || e.style.visibility === 'hidden') continue; const [l, t] = e.style.transform.match(/-?[\\d.]+(e-\\d+)?/g).map(Number); if (Math.hypot(l - x.x, t - x.y) > 1) bad.add(x.id); } };
+    const check = () => { for (const x of g.state().cards) { const e = byId.get(x.id); if (!e || e.style.visibility === 'hidden') continue; const l = parseFloat(e.style.left), t = parseFloat(e.style.top); if (Math.hypot(l - x.x, t - x.y) > 1) bad.add(x.id); } };
     for (const id of ids.slice(0, 12)) { g.select(ids.at(-1)); await new Promise(r => setTimeout(r, 60)); byId.get(id).querySelector('.text')?.click(); for (const t0 = performance.now(); performance.now() - t0 < 300;) { check(); frames++; await new Promise(requestAnimationFrame); } }
     return { frames, bad: [...bad] }; })()`); assert.ok(wrong.frames > 50); assert.deepEqual(wrong.bad, [], 'no card shows in a wrong place during a slide');
   // The focus is on X's page.

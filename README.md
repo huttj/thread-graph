@@ -52,6 +52,7 @@ node test/firefox.mjs               # needs Firefox
 ```
 
 - `src/graph.js`: all the code of the graph
+- `build.json`: the number of the build, which the graph shows in its corner. `build.mjs` raises it when the code changes.
 - `classifier/kinds-net.js`, `kinds-net-small.js`: the two nets. `build.mjs` puts the first one into the version for Chrome and the small one into the version for Firefox, which allows only 65,536 characters.
 - `classifier/net/`: the scripts that train them. The real replies that they also use are not in this repository, so the scripts do not run as they are.
 
