@@ -326,7 +326,7 @@
   // The author of this tool announces new versions as replies below one post on X. Only replies by the account that wrote that post count.
   // "Thread Graph 12: text" announces version 12, and "Thread Graph: text" is a message. The graph shows the text and a link, and never runs anything from a post.
   // The browser remembers the ID of each reply that the user has hidden, so each one shows until then, and never again.
-  const BUILD = 17, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
+  const BUILD = 18, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
   const answerTo = id => `https://x.com/intent/post?in_reply_to=${id}`;
   let newsAt = 0, newsList = [];
   const kept = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(`tweet-graph-${k}`)); localStorage.setItem(`tweet-graph-${k}`, JSON.stringify(v)); } catch { /* storage is blocked */ } return null; };
@@ -409,9 +409,9 @@
   }
   // A saved post is doubtful if X now counts fewer replies than the graph shows, or if the user sent it from the graph.
   const verified = new Set(), goneIds = new Set();
-  function findDoubtful() {
+  function findDoubtful(part) {
     for (const n of nodes.values()) {
-      if (!isPost(n) || (n.quote && !n.mine) || n.id === rootId || received.has(n.id) || verified.has(n.id)) continue;
+      if (!isPost(n) || (n.quote && !n.mine) || n.id === rootId || received.has(n.id) || verified.has(n.id) || (part && !isBelow(n, fromId))) continue;
       const p = nodes.get(n.parent);
       if (n.mine || (p && received.has(p.id) && p.replies < p.children.filter(isReply).length)) return n;
     }
@@ -428,11 +428,44 @@
     try { (await store('readwrite')).delete(n.id); } catch { /* nothing is saved */ }
     refresh();
   }
-  let startId = null, connected = false, savedCount = 0;
-  async function run() {
+  let startId = null, connected = false, savedCount = 0, had = 0, asks = 0;
+  const full = () => received.size - had >= BATCH || asks >= ASKS;
+  // The next request: first the thread below `fromId` (the post that the user opened, or chose in the menu), from the top down. Then the same for the post above it, and so on, up to the first post.
+  // `part` limits this to the thread below that post.
+  let fromId = null;
+  const isBelow = (n, id) => { for (let i = 0; n && i < 5000; i++) { if (n.id === id) return true; n = nodes.get(n.parent); } return false; };
+  function nextJob(part, from = fromId || startId) {
+    const line = new Map(), ranks = new Map(); let best = null, low = Infinity, most = 0;
+    for (let n = nodes.get(from); n && !line.has(n.id); n = n.id === rootId ? null : nodes.get(n.parent)) line.set(n.id, line.size);
+    if (!line.has(rootId)) line.set(rootId, line.size);
+    const rank = id => { let n = nodes.get(id), deep = 0; while (n && !line.has(n.id) && deep < 5000) { n = nodes.get(n.parent); deep++; } return n ? line.get(n.id) * 1e4 + deep : 1e9; };
+    const look = (job, gap) => {
+      if (!ranks.has(job.focal)) ranks.set(job.focal, rank(job.focal));
+      const at = ranks.get(job.focal); if (at < low && (!part || at < 1e4) || (at === low && gap > most)) { best = job; low = at; most = gap; }
+    };
+    for (const job of queue) look(job, Infinity);
+    // A post that has more replies than the graph shows.
+    for (const n of nodes.values()) {
+      const gap = n.replies - n.children.filter(c => !c.draft && !c.quote).length;
+      if (gap > 0 && isReply(n) && !expanded.has(n.id) && n.replies !== n.checked && inTree(n)) look({ focal: n.id }, gap);
+    }
+    return best;
+  }
+  // Starts at once to load the thread below this post, before all others. After that thread, the graph waits, or goes on if it was loading before.
+  // `again` asks for each post of the thread that has replies, as if X had not sent it yet. X counts only the direct replies of a post, so one request cannot show what is new further down.
+  function loadFrom(n, again) {
+    fromId = n.id;
+    if (again) {
+      seenCursors.clear();
+      for (const x of nodes.values()) if (isPost(x) && isBelow(x, n.id)) { received.delete(x.id); verified.delete(x.id); if (x.replies || x.children.some(isReply)) queue.push({ focal: x.id }); }
+    }
+    had = received.size; asks = 0;
+    run(true);
+  }
+  async function run(part) {
     if (running) return;
     running = true; stopped = finished = paused = false; updateButtons();
-    const had = received.size; let asks = 0; const full = () => received.size - had >= BATCH || asks >= ASKS;
+    had = received.size; asks = 0;
     let failures = 0, searched = false;
     try {
       if (!connected) {
@@ -443,7 +476,7 @@
         }
         if (closed) return;
         // The saved request can be from an older version of X, so a failure continues with the next way.
-        const focal = rootId || startId;
+        const focal = startId;
         let failure = null, loaded = false;
         for (const find of [savedTemplate, scriptTemplate, () => withPage(captureTemplate)]) {
           const next = await find();
@@ -475,51 +508,44 @@
           }
           // The open post can be new in a thread that is already saved.
           if (await restorePosts(rootId)) savedCount = nodes.size;
-        }
+        } else if (rootId !== focal) { queue.push({ focal: rootId }); expanded.add(rootId); } // New replies to the first post come after the thread that the user opened.
         connected = true; checkNews(); newsTimer ||= setInterval(checkNews, 6e4);
         restoreDrafts();
       }
       while (!closed && !stopped) {
         await waitForLimit();
-        if (queue.length && full()) { paused = true; break; }
-        let job = queue.shift();
-        if (!job) {
-          // All pages of the expanded posts are loaded. They need another look only when X's count changes.
-          for (const id of expanded) { const n = nodes.get(id); if (n) n.checked = n.replies; }
+        // All pages of these posts are loaded. They need another look only when X's count changes.
+        for (const id of expanded) { const n = nodes.get(id); if (n && !queue.some(j => j.focal === id)) n.checked = n.replies; }
+        const job = nextJob(part);
+        if (!queue.length || (part && !job)) {
           savePosts();
-          const doubtful = findDoubtful();
+          const doubtful = findDoubtful(part);
           if (doubtful && full()) { paused = true; break; }
           if (doubtful) { asks++; await checkRemoved(doubtful); await sleep(350); continue; }
-          // Ask for each post that has more replies than the graph shows.
-          let best = null, gap = 0;
-          for (const n of nodes.values()) {
-            const g = n.replies - n.children.filter(c => !c.draft && !c.quote).length;
-            if (isReply(n) && !expanded.has(n.id) && n.replies !== n.checked && g > gap && inTree(n)) { best = n; gap = g; }
-          }
-          if (!best) {
-            // Searches once, and again only when the number of missing replies changes.
-            const root = nodes.get(rootId), missing = missingCount();
-            if (missing && cookie('ct0') && root.searched !== missing && !searched) {
-              if (full()) { paused = true; break; }
-              searched = true;
-              setStatus(`${count()} posts, searching X for missing replies…`);
-              const posts = (await searchMissing()).filter(p => p.parent && !nodes.has(p.id));
-              if (closed || stopped) break;
-              addPosts(posts);
-              // A post from the search can answer a post that is missing too.
-              const parents = new Set(posts.map(p => p.parent).filter(id => !nodes.has(id) || nodes.get(id).missing));
-              for (const id of parents) queue.push({ focal: id });
-              refreshSoon();
-              if (posts.length) continue;
-            }
-            if (searched) root.searched = missingCount();
-            finished = true; break;
-          }
-          if (full()) { paused = true; break; }
-          expanded.add(best.id);
-          job = { focal: best.id };
         }
-        asks++;
+        if (!job && part && nextJob()) { paused = true; break; }
+        if (!job) {
+          // Searches once, and again only when the number of missing replies changes.
+          const root = nodes.get(rootId), missing = missingCount();
+          if (missing && cookie('ct0') && root.searched !== missing && !searched) {
+            if (full()) { paused = true; break; }
+            searched = true;
+            setStatus(`${count()} posts, searching X for missing replies…`);
+            const posts = (await searchMissing()).filter(p => p.parent && !nodes.has(p.id));
+            if (closed || stopped) break;
+            addPosts(posts);
+            // A post from the search can answer a post that is missing too.
+            const parents = new Set(posts.map(p => p.parent).filter(id => !nodes.has(id) || nodes.get(id).missing));
+            for (const id of parents) queue.push({ focal: id });
+            refreshSoon();
+            if (posts.length) continue;
+          }
+          if (searched) root.searched = missingCount();
+          finished = true; break;
+        }
+        if (full()) { paused = true; break; }
+        if (queue.includes(job)) queue.splice(queue.indexOf(job), 1);
+        expanded.add(job.focal); asks++;
         try { if (await step(job.focal, job.cursor)) refreshSoon(); failures = 0; }
         catch (e) { if (stopped || closed) break; if (++failures >= 3) throw e; }
         if (!load.waitUntil) setStatus(`${count()} posts, ${savedCount ? 'looking for new ones' : 'loading more'}…`);
@@ -528,7 +554,7 @@
       if (closed) return;
       refresh();
       const hidden = missingCount();
-      setStatus(`${count()} posts${finished ? '' : paused ? ' so far' : ', stopped'}`, paused ? `The graph pauses after about ${BATCH} posts, so that you do not ask X for too much at once. Press Continue to load more.` : finished && hidden ? `X counts ${hidden.toLocaleString()} more, but does not show ${hidden === 1 ? 'it' : 'them'}. Possible reasons: a private or suspended account, a deleted post, or a reply that X hides as spam.` : '');
+      setStatus(`${count()} posts${finished ? '' : paused ? ' so far' : ', stopped'}`, paused ? full() ? `The graph pauses after about ${BATCH} posts, so that you do not ask X for too much at once. Press Continue to load more.` : 'Press Continue to load more.' : finished && hidden ? `X counts ${hidden.toLocaleString()} more, but does not show ${hidden === 1 ? 'it' : 'them'}. Possible reasons: a private or suspended account, a deleted post, or a reply that X hides as spam.` : '');
     } catch (e) {
       if (closed) return;
       if (nodes.size && rootId) setStatus(`${count()} posts. ${e.message}`);
@@ -725,6 +751,7 @@ void main() {
     bookmark: ['m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'],
     wait: ['M21 12a9 9 0 1 1-6.219-8.56'],
     chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+    below: ['M12 3v18', 'm19 14-7 7-7-7'],
     share: ['M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8', 'm16 6-4-4-4 4', 'M12 2v13'],
     quote: ['M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z', 'M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'],
     play: ['m6 3 14 9-14 9V3z'], pause: ['M8 4v16', 'M16 4v16'], left: ['m15 18-6-6 6-6'], right: ['m9 18 6-6-6-6'],
@@ -1037,8 +1064,9 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
   }
   // The thread as plain text, for a chat with an AI or for notes. Each post has a number and names the post that it answers.
   // Each conversation stands together: a post, then the replies below it, oldest first.
-  function threadText(withLabels) {
-    const some = pickedPosts().length > 0, order = [], stack = [nodes.get(rootId)];
+  // `single` is one post: its text has no number and no introduction.
+  function threadText(withLabels, single) {
+    const some = pickedPosts().length > 0, order = single ? [single] : [], stack = single ? [] : [nodes.get(rootId)];
     while (stack.length) { const n = stack.pop(); if (!n) continue; if (isPost(n) && (!some || picked.has(n.id))) order.push(n); stack.push(...n.children.filter(c => !c.draft).sort((a, b) => b.time - a.time)); }
     const number = new Map(order.map((n, i) => [n.id, i + 1])), day = n => n.time ? new Date(n.time).toISOString().slice(0, 16).replace('T', ' ') : '', links = n => n.links.reduce((t, u) => t.replace(u.url, u.expanded_url || u.url), n.text), pc = v => `${Math.round(v * 100)}%`;
     const label = n => {
@@ -1047,17 +1075,17 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
       return `\nLabel: ${mine ? `${mine.join(', ')} (chosen by a person; the net said ${net})` : net}`;
     };
     const one = n => {
-      const up = nodes.get(n.parent), to = n.id === rootId || !up ? '' : `, ${n.quote ? 'quotes' : 'replies to'} ${number.has(up.id) ? `[${number.get(up.id)}]` : up.missing ? 'a post that is not available' : `@${up.handle} (not in this list)`}`;
+      const up = nodes.get(n.parent), to = n.id === rootId || !up ? '' : `, ${n.quote ? 'quotes' : 'replies to'} ${number.has(up.id) ? `[${number.get(up.id)}]` : up.missing ? 'a post that is not available' : `@${up.handle}${single ? '' : ' (not in this list)'}`}`;
       const media = n.media.map(m => m.gif ? '[GIF]' : m.video ? '[video]' : '[photo]').join(' '), quoted = n.quoted ? `\nQuotes @${n.quoted.handle}: ${n.quoted.text.replace(/\s+/g, ' ')}` : '';
-      return `[${number.get(n.id)}] ${n.name} (@${n.handle})${to} · ${day(n)} UTC · ${n.likes || 0} likes${withLabels ? ` · id ${n.id}` : ''}${withLabels ? label(n) : ''}\n${[links(n), media].filter(Boolean).join('\n')}${quoted}`;
+      return `${single ? '' : `[${number.get(n.id)}] `}${n.name} (@${n.handle})${to} · ${day(n)} UTC · ${n.likes || 0} likes${withLabels ? ` · id ${n.id}` : ''}${withLabels ? label(n) : ''}\n${[links(n), media].filter(Boolean).join('\n')}${quoted}`;
     };
-    return { count: order.length, text: `Thread on X: ${postUrl(nodes.get(rootId))}\n${some ? `${order.length} selected posts` : `${order.length} posts`}. Each post has a number in brackets, its author, the post that it answers, the time and the likes.${withLabels ? ' "Label" is the guess of a small neural net: what the post does and how it sounds.' : ''}\n\n${order.map(one).join('\n\n')}\n` };
+    return { count: order.length, text: single ? `${one(single)}\n${postUrl(single)}\n` : `Thread on X: ${postUrl(nodes.get(rootId))}\n${some ? `${order.length} selected posts` : `${order.length} posts`}. Each post has a number in brackets, its author, the post that it answers, the time and the likes.${withLabels ? ' "Label" is the guess of a small neural net: what the post does and how it sounds.' : ''}\n\n${order.map(one).join('\n\n')}\n` };
   }
-  // The selected posts, or the whole thread.
-  function copyItems() {
-    const many = pickedPosts().length, what = many ? nPosts(many).replace('post', 'selected post') : 'the thread';
+  // One post, the selected posts, or the whole thread.
+  function copyItems(n) {
+    const many = pickedPosts().length, what = n ? 'post' : many ? nPosts(many).replace('post', 'selected post') : 'the thread';
     const item = (text, withLabels) => el('button', { role: 'menuitem', onclick: async () => {
-      closeMenu(); const t = threadText(withLabels), say = s => { copyBtn.replaceChildren(icon('check'), s); setTimeout(() => copyBtn.replaceChildren(icon('copy')), 1800); };
+      closeMenu(); const t = threadText(withLabels, n), say = s => { copyBtn.replaceChildren(icon('check'), s); setTimeout(() => copyBtn.replaceChildren(icon('copy')), 1800); };
       try { await navigator.clipboard.writeText(t.text); say(`Copied ${nPosts(t.count)}`); } catch { say('Not allowed'); }
       if (!closed) pane.focus({ preventScroll: true });
     } }, icon('copy'), text);
@@ -1089,7 +1117,7 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
   function emptyGraph(id) {
     for (const n of nodes.values()) n.el?.remove();
     nodes.clear(); received.clear(); verified.clear(); goneIds.clear(); expanded.clear(); seenCursors.clear(); queue.length = 0; shown = []; closeJot(); clearPicked(); folded.clear();
-    startId = id; rootId = null; connected = paused = false; savedCount = lastOpened = 0; camera.set = false; drafts.clear(); notes.clear(); drawEdges(); paintKinds();
+    startId = id; rootId = fromId = null; connected = paused = false; savedCount = lastOpened = 0; camera.set = false; drafts.clear(); notes.clear(); drawEdges(); paintKinds();
   }
   function showMessage(text, reload) {
     setStatus('');
@@ -1104,8 +1132,9 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
     return colors.get(handle);
   }
   const short = n => { const [d, u] = n >= 999500 ? [1e6, 'M'] : n >= 1e3 ? [1e3, 'K'] : [1, '']; return u ? (n / d).toFixed(n / d < 99.95 ? 1 : 0) + u : String(n); };
-  const dayOf = [undefined, 'numeric'].map(year => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year })), thisYear = new Date().getFullYear();
-  const when = ms => ms ? dayOf[+(new Date(ms).getFullYear() !== thisYear)].format(ms) : '';
+  // The month and the day say enough for the last 364 days. An older post has a short date with the year.
+  const dayOf = [{ month: 'short', day: 'numeric' }, { dateStyle: 'short' }].map(o => new Intl.DateTimeFormat(undefined, o));
+  const when = ms => ms ? dayOf[+(Date.now() - ms > 364 * 864e5)].format(ms) : '';
   const postUrl = n => `${location.origin}/${n.handle || 'i'}/status/${n.id}`;
 
   function richText(n) {
@@ -1283,9 +1312,10 @@ if (!n.el) continue;
     pickBtn.hidden = !count;
     pickBtn.replaceChildren(`${count} selected`, icon('x')); pickBtn.setAttribute('aria-label', `${count} selected. Clear the selection`);
   }
-  function openPickedMenu(e) {
+  function openPointMenu(e, n) {
     closeMenu();
-    menu = el('div', { className: 'menu all', role: 'menu' }, ...copyItems(), el('button', { role: 'menuitem', onclick: () => { closeMenu(); pane.focus({ preventScroll: true }); clearPicked(); } }, icon('x'), 'Clear the selection'));
+    const item = (sign, label, run) => el('button', { role: 'menuitem', onclick: () => { closeMenu(); pane.focus({ preventScroll: true }); run(); } }, icon(sign), label);
+    menu = el('div', { className: 'menu all', role: 'menu' }, ...n ? [n.replies > 0 && (nextJob(true, n.id) ? item('below', 'Load thread', () => loadFrom(n)) : item('reload', 'Refresh thread', () => loadFrom(n, true))), ...copyItems(n)] : [...copyItems(), item('x', 'Clear the selection', clearPicked)]);
     pane.append(menu);
     const box = pane.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(e.clientX - box.left, box.width - menu.offsetWidth - 4))}px`;
@@ -2246,7 +2276,7 @@ if (!n.el) continue;
       for (const [n, x, y, [ox, oy]] of to) { n.x = ox + (x - ox) * k; n.y = oy + (y - oy) * k; }
       camera.x -= (anchor.x - ax) * camera.s; camera.y -= (anchor.y - ay) * camera.s;
       recheck = true;
-      for (const n of shown) if (k === 1 || !n.out) setPlace(n); // A hidden card gets its place when it comes near the view.
+      for (const n of shown) if (k === 1 || n === anchor || !n.out) setPlace(n); // A hidden card gets its place when it comes near the view.
       paintCamera(); // In the same frame as the cards, so that the anchor card does not move on the screen.
       drawEdges(); applyCamera();
     };
@@ -2630,8 +2660,15 @@ else placeFan(u, top);
   });
   back.addEventListener('pointerdown', e => { if (jot && !e.composedPath().includes(jot.box)) closeJot(); }, true);
   back.addEventListener('pointerdown', e => { if (menu && !e.composedPath().includes(menu) && !e.target.closest('.repost,.share,.foot .quote,.aa,.paint') && !e.composedPath().includes(copyBtn) && !e.composedPath().includes(peopleBtn) && !e.composedPath().includes(filterBtn)) closeMenu(); }, true);
-  // With a selection, a right click anywhere in the graph opens its menu. Without one, the browser's own menu opens.
-  view.addEventListener('contextmenu', e => { if (!pickedPosts().length || e.target.closest('.box')) return; e.preventDefault(); openPickedMenu(e); });
+  // With a selection, a right click anywhere in the graph opens its menu. Without one, a right click on a post opens a menu that loads its thread and copies the post.
+  // The browser's own menu opens for a link, a picture and marked text. Chrome on a Mac marks a word before this event, so the graph looks for marked text when the button goes down.
+  let marked = false; view.addEventListener('pointerdown', () => { marked = !!String(selection() || ''); }, true);
+  view.addEventListener('contextmenu', e => {
+    if (e.target.closest('.box,.menu')) return;
+    const card = e.target.closest('.card'), n = !pickedPosts().length && !marked && !e.target.closest('a,img,video') && shown.find(x => x.el === card && isPost(x));
+    if (!n && !pickedPosts().length) return;
+    e.preventDefault(); if (n) selection()?.removeAllRanges(); openPointMenu(e, n);
+  });
   // The tooltip of a name or an icon stands above the graph, not in the card: so nothing in the card can move.
   const tipEl = el('div', { className: 'tip', hidden: true }); pane.append(tipEl);
   view.addEventListener('pointerover', e => {

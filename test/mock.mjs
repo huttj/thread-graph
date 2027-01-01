@@ -37,7 +37,8 @@ const oldItem = p => ({ itemContent: { itemType: 'TimelineTweet', tweet_results:
     reply_count: posts.filter(q => q.parent === p.id).length, ...(p.parent ? { in_reply_to_status_id_str: p.parent } : {}) } } } } });
 const cur = (type, value) => ({ content: { __typename: 'TimelineTimelineCursor', cursor_type: type, value } });
 export let searches = 0, requests = 0, scriptRequests = 0;
-export function addReply(parent) { const p = { id: String(5000 + posts.length), parent, who: 1, text: 'a new reply' }; posts.push(p); visible.push(p); return p; }
+let made = posts.length; // A removed post does not free its ID.
+export function addReply(parent) { const p = { id: String(5000 + made++), parent, who: 1, text: 'a new reply' }; posts.push(p); visible.push(p); return p; }
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), old = url.pathname.startsWith('/i/api/') || url.pathname.startsWith('/old/');
   // X's main script names the query ID and flags of each request. X's logged-in page has it.

@@ -8,7 +8,7 @@ A bookmarklet that shows a thread on X as a graph. You can pan, zoom, search and
 
 ## What it does
 
-- It loads the replies of the thread, and pauses after about 150 posts until you press Continue.
+- It loads the replies of the thread, and pauses after about 150 posts until you press Continue. The thread that you opened comes first, from the top down. A right click on a post can load the thread below it first, look for new replies in it, or copy the post.
 - It marks what each post does (asks, informs, argues, objects, urges, tells, plays, praises, criticizes, connects) and how it sounds (warm, amused, critical, angry and others). A small neural net in the bookmarklet does this. No text leaves your browser for it.
 - It paints the feelings of each post on its card, as watercolor, splotches or a gradient. On a longer post, the color stands near the words that cause it. A click on the icon of a post shows a radar graph, and you can correct the label.
 - A double click on a post zooms to it, and a double click on its first row closes the branch below it.
@@ -41,6 +41,7 @@ node test/history.mjs
 node test/quoted.mjs
 node test/news.mjs
 node test/view.mjs
+node test/subthread.mjs
 N=70 node test/fold.mjs
 N=45 node test/ink.mjs
 N=60 node test/time.mjs
