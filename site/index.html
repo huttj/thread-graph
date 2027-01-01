@@ -1,4 +1,186 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Thread Graph</title><meta name="description" content="A bookmarklet that shows a whole thread on X as a graph.">
-<style>:root{color-scheme:light dark}body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:640px;margin:0 auto;padding:48px 16px}h1{margin:0 0 6px}li{margin:4px 0}</style></head><body>
-<h1>Thread Graph</h1><p>A free bookmarklet that shows a whole thread on X as a graph: move, search, comment and reply.</p>
-<ul><li><a href="https://prolifica.app/i/7yosbmb474">Install it</a></li><li><a href="/net/">See the neural net in the picture</a></li><li><a href="https://github.com/huttj/thread-graph">The code</a>, with the MIT license</li></ul></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thread Graph: see the whole conversation</title>
+<meta name="description" content="A free bookmarklet that shows a whole thread on X as a graph. Play with it here, then drag it to your bookmarks bar. Open source, with no server and no trackers.">
+<link rel="canonical" href="https://threadgraph.app/">
+<meta property="og:title" content="Thread Graph">
+<meta property="og:description" content="See the whole conversation: a thread on X as a graph. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://threadgraph.app/">
+<meta property="og:image" content="https://threadgraph.app/media/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root { color-scheme: light dark; --bg: #f4f4f5; --card: #fff; --text: #18181b; --dim: #55555e; --line: #d4d4d8; --edge: #a1a1aa; --accent: #1a66b3; --link: #1a66b3; --veil: rgb(255 255 255 / .62); }
+@media (prefers-color-scheme: dark) { :root { --bg: #17181c; --card: #1f2126; --text: #f2f2f5; --dim: #b4b6bf; --line: #3d4048; --edge: #656975; --accent: #2b7fd0; --link: #6bb6f5; --veil: rgb(23 24 28 / .5); } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow-x: clip; }
+.wrap { position: relative; max-width: 1200px; margin: 0 auto; padding: 0 20px; }
+a { color: var(--link); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; } ul { list-style: none; }
+h1 { font-size: clamp(44px, 8.4vw, 104px); line-height: .96; letter-spacing: -.045em; text-wrap: balance; }
+h2 { font-size: clamp(32px, 4.6vw, 56px); line-height: 1.02; letter-spacing: -.035em; text-wrap: balance; }
+h3 { font-size: 22px; line-height: 1.25; letter-spacing: -.015em; }
+[hidden] { display: none !important; }
+nav { display: flex; align-items: center; gap: 22px; height: 60px; } nav b { display: flex; align-items: center; gap: 8px; margin-right: auto; } nav b svg { width: 20px; height: 20px; color: var(--link); } nav a { color: var(--text); text-decoration: none; } nav a:hover { text-decoration: underline; }
+
+/* The paint behind the top of the page. It takes the colors of the post that is selected in the demo. */
+.sky { position: absolute; left: 0; right: 0; top: 0; height: min(1180px, 130vh); overflow: hidden; pointer-events: none; mask-image: linear-gradient(#000 62%, transparent); } .sky canvas { display: block; width: 100%; height: 100%; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 24px 48px; align-items: end; padding: 26px 0 34px; }
+.hero p.lead { margin-top: 20px; max-width: 32em; font-size: 20px; line-height: 1.45; }
+.mark { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 58px; padding: 0 20px; border: 0; border-radius: 4px; background: var(--accent); color: #fff; font: 600 19px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; text-decoration: none; cursor: grab; box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 35%, transparent); transition: transform .18s, box-shadow .18s; }
+.mark:hover { transform: translateY(-2px) rotate(-1deg); box-shadow: 0 16px 36px color-mix(in srgb, var(--accent) 45%, transparent); } .mark:active { cursor: grabbing; } .mark svg { width: 21px; height: 21px; flex: none; } a.mark:not([href]) { opacity: .55; cursor: progress; } button.mark { cursor: pointer; }
+.hint { margin-top: 10px; font-size: 14px; line-height: 1.45; } .hint.now { font-weight: 600; }
+
+/* The demo: a browser window with the real bookmarklet in it. */
+.demo { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: clip; background: var(--card); box-shadow: 0 30px 80px rgb(20 30 60 / .18), 0 4px 14px rgb(20 30 60 / .08); }
+.chrome { display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 14px; background: color-mix(in srgb, var(--card) 88%, rgb(127 127 127)); } .chrome i { width: 11px; height: 11px; border-radius: 50%; background: color-mix(in srgb, var(--text) 24%, transparent); } .chrome span { flex: 1; margin-left: 10px; padding: 3px 12px; border-radius: 4px; background: var(--card); color: var(--dim); font-size: 13px; }
+.shelf { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 10px; background: var(--card); } .shelf button { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 9px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 500; line-height: 1; cursor: pointer; } .shelf button svg { width: 16px; height: 16px; color: var(--link); } .shelf button:hover { background: color-mix(in srgb, var(--card) 88%, rgb(127 127 127)); } .shelf span { font-size: 13px; color: var(--dim); }
+.shelf button.call { background: var(--accent); color: #fff; animation: call 1.4s infinite; } .shelf button.call svg { color: #fff; } @keyframes call { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); } }
+.view { position: relative; height: clamp(430px, 66vh, 680px); } .view iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--card); }
+.cover { position: absolute; inset: 0; width: 100%; display: grid; place-items: end center; padding: 0 0 24px; border: 0; background: none; cursor: pointer; font: inherit; } .cover span { position: sticky; bottom: 24px; padding: 11px 20px; border-radius: 4px; background: var(--text); color: var(--bg); font-size: 15px; font-weight: 600; box-shadow: 0 8px 30px rgb(0 0 0 / .3); transition: transform .18s; } .cover:hover span { transform: translateY(-3px) scale(1.03); }
+.under { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 12px; font-size: 14px; color: var(--dim); }
+
+section { padding-top: 120px; } section > p.lead { margin-top: 14px; max-width: 40em; font-size: 18px; color: var(--dim); }
+.bento { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; margin-top: 36px; }
+.bento li { grid-column: span 2; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; } .bento li.wide { grid-column: span 3; }
+.bento div { order: -1; padding: 24px 26px 20px; } .bento p { margin-top: 6px; color: var(--dim); } .bento picture { margin-top: auto; overflow: hidden; } .bento img { display: block; width: 100%; height: auto; aspect-ratio: 8 / 5; transition: transform .5s cubic-bezier(.2, .8, .2, 1); } .bento li:hover img { transform: scale(1.035); } .wide h3 { font-size: 28px; letter-spacing: -.025em; }
+.more { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 26px 28px; margin-top: 40px; } .more li { font-size: 15px; line-height: 1.45; } .more svg { display: block; width: 24px; height: 24px; margin-bottom: 9px; color: var(--link); }
+
+/* The steps to install it stand on paint too. */
+.stage { position: relative; overflow: hidden; margin-top: 120px; padding: 64px 56px 52px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; } .stage > * { position: relative; } .stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.seg { display: inline-flex; gap: 1px; padding: 1px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 24px; }
+.seg button { position: relative; height: 38px; padding: 0 20px; border: 0; border-radius: 0; background: var(--card); color: inherit; font: inherit; font-size: 15px; cursor: pointer; }
+.seg button:first-child { border-radius: 3px 0 0 3px; } .seg button:last-child { border-radius: 0 3px 3px 0; }
+.seg button:hover { background: color-mix(in srgb, var(--card) 88%, rgb(127, 127, 127)); }
+.seg button[aria-pressed=true] { z-index: 1; background: var(--accent); color: #fff; box-shadow: 0 0 0 1px var(--accent); }
+.install { display: grid; grid-template-columns: 1.15fr 1fr; gap: 28px 64px; margin-top: 28px; }
+ol { counter-reset: n; list-style: none; font-size: 19px; line-height: 1.45; } ol li { counter-increment: n; position: relative; padding: 0 0 26px 54px; } ol li::before { content: counter(n); position: absolute; left: 0; top: -3px; width: 34px; height: 34px; border: 1px solid var(--edge); border-radius: 4px; background: var(--card); text-align: center; font-size: 16px; line-height: 32px; font-weight: 700; }
+ol li:not(:last-child)::after { content: ""; position: absolute; left: 17px; top: 31px; bottom: 3px; width: 1px; background: var(--edge); }
+ol .mark { margin: 14px 0 2px; max-width: 290px; } kbd { font: inherit; font-size: .88em; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); white-space: nowrap; }
+.other h3 { font-size: 18px; } .other h3:not(:first-child) { margin-top: 24px; } .other p { margin-top: 5px; }
+.plain { display: inline-flex; align-items: center; gap: 8px; height: 38px; margin-top: 10px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--text) 16%, transparent); border-radius: 4px; background: var(--veil); color: var(--text); font: inherit; font-size: 15px; cursor: pointer; } .plain:hover { background: var(--card); } .plain svg { width: 16px; height: 16px; position: relative; top: 1px; }
+textarea { display: block; width: 100%; height: 80px; margin-top: 10px; font: 12px ui-monospace, monospace; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 40px 64px; } .two h2 { font-size: clamp(28px, 3.2vw, 38px); } .two p { margin-top: 14px; color: var(--dim); max-width: 36em; }
+footer { margin-top: 96px; border-top: 1px solid var(--line); } footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-top: 22px; padding-bottom: 40px; font-size: 15px; color: var(--dim); } footer span { margin-right: auto; }
+@media (max-width: 900px) { .hero, .install, .two { grid-template-columns: minmax(0, 1fr); } .hero { padding-top: 14px; align-items: start; } .get { max-width: 380px; } .bento li, .bento li.wide { grid-column: span 3; } .bento li:last-child { grid-column: span 6; } .more { grid-template-columns: 1fr 1fr; } section { padding-top: 84px; } .stage { margin-top: 84px; padding: 44px 28px 32px; } }
+@media (max-width: 600px) { .bento li, .bento li.wide, .bento li:last-child { grid-column: span 6; } nav { gap: 16px; } nav .wide, .shelf span { display: none; } .view { height: 600px; } .stage { padding: 36px 20px 24px; } .hero p.lead { font-size: 18px; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="sky" aria-hidden="true"><canvas id="sky"></canvas></div>
+<div class="wrap">
+<nav><b><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>Thread Graph</b><a class="wide" href="/net/">The net</a><a href="#install">Install</a><a href="https://github.com/huttj/thread-graph">GitHub</a></nav>
+<header class="hero">
+  <div><h1>See the whole conversation</h1><p class="lead">Thread Graph opens a thread on X as a graph, so you see who answers whom. It is one free bookmark.</p></div>
+  <div class="get" data-pid="get">
+    <div class="desk"><a class="mark" draggable="true" data-pid="bookmarklet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>Thread graph</a><p class="hint" role="status">Drag this to your bookmarks bar. <a href="#install" style="white-space:nowrap">All steps</a></p></div>
+    <div class="phone" hidden><button class="mark share" type="button">Send it to my computer</button><p class="hint" role="status">You install Thread Graph on a computer, in Chrome or Firefox. You can try it here now.</p></div>
+  </div>
+</header>
+<main>
+<div class="demo" data-pid="demo">
+  <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>x.com</span></div>
+  <div class="shelf"><button type="button" id="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>Thread graph</button><span id="tip" role="status"></span></div>
+  <div class="view"><iframe id="try" title="Live demo of Thread Graph with an invented thread" allow="clipboard-write" tabindex="-1"></iframe><button type="button" class="cover" id="cover"><span>Click to play with it</span></button></div>
+</div>
+<p class="under"><span>This is the real Thread Graph, with an invented thread. Nothing goes to X.</span><span>Click a post, and this page takes its colors.</span></p>
+
+<section id="features" data-pid="features"><h2>Read a thread like a room</h2><p class="lead">You see at once who asks, who argues and who is joking, and where the conversation goes.</p>
+<ul class="bento">
+  <li class="wide" data-pid="feature-labels"><picture><source media="(prefers-color-scheme: dark)" srcset="media/labels-dark.webp"><img src="media/labels.webp" width="1280" height="800" loading="lazy" decoding="async" alt="Cards with icons for the kind of post, and with colors for the feelings"></picture><div><h3>Every post has a job and a mood</h3><p>An icon shows if a post asks, argues, jokes, praises or reflects. The watercolor shows how it sounds.</p></div></li>
+  <li class="wide" data-pid="feature-why"><picture><source media="(prefers-color-scheme: dark)" srcset="media/why-dark.webp"><img src="media/why.webp" width="1280" height="800" loading="lazy" decoding="async" alt="A panel with a round graph of eight feelings, and buttons to correct the label"></picture><div><h3>Ask why, and correct it</h3><p>Click an icon to see all feelings of the post, and the words that decided. When a label is wrong, choose a better one.</p></div></li>
+  <li data-pid="feature-reply"><picture><source media="(prefers-color-scheme: dark)" srcset="media/reply-dark.webp"><img src="media/reply.webp" width="1344" height="840" loading="lazy" decoding="async" alt="A highlighted passage in a post, with a comment next to it"></picture><div><h3>Answer a passage</h3><p>Highlight the words that got you, and comment. Your reply starts there.</p></div></li>
+  <li data-pid="feature-filters"><picture><source media="(prefers-color-scheme: dark)" srcset="media/filters-dark.webp"><img src="media/filters.webp" width="1280" height="800" loading="lazy" decoding="async" alt="The filters: a range of likes, a range of time, and two switches"></picture><div><h3>Keep only what you want</h3><p>Filter by likes, time, kind or feeling, or keep only the real conversations.</p></div></li>
+  <li data-pid="feature-new"><picture><source media="(prefers-color-scheme: dark)" srcset="media/new-dark.webp"><img src="media/new.webp" width="1280" height="800" loading="lazy" decoding="async" alt="Two replies with a green line around them and the word New"></picture><div><h3>Find the new replies</h3><p>Come back later, and each reply since your last visit has a mark.</p></div></li>
+</ul>
+<ul class="more"><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>Search the whole thread, and see how many posts match.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Show only one person, the people you follow, or mutuals.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy the thread as plain text, with or without the labels.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/></svg>Write bold and italic text. Your draft shows it while you type.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>Close a branch that you do not need, and open it again.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>Read the translations that X has made.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>See photos, videos, link previews and quoted posts.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="11" x2="11" y1="8" y2="14"/><line x1="8" x2="14" y1="11" y2="11"/></svg>Move and zoom with the mouse, the trackpad or the keyboard.</li></ul></section>
+
+<div class="stage" id="install" data-pid="install"><canvas id="ink" aria-hidden="true"></canvas><h2>Make it yours in ten seconds</h2>
+  <div class="seg" role="group" aria-label="Your browser"><button type="button" data-for="chrome" aria-pressed="true">Chrome</button><button type="button" data-for="firefox" aria-pressed="false">Firefox</button></div>
+  <div class="install">
+    <ol>
+      <li>Show the bookmarks bar: press <kbd class="keys">Ctrl+Shift+B</kbd>.</li>
+      <li>Drag this button to the bar.<a class="mark" draggable="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>Thread graph</a><p class="hint" role="status"></p></li>
+      <li>Open a post on x.com, and click the bookmark. Click it again to close the graph.</li>
+    </ol>
+    <div class="other">
+      <h3>You cannot drag it?</h3><p>Copy the code. Then make a new bookmark, and paste the code as its URL.</p>
+      <button class="plain copy" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy the code</button> <span class="hint said" role="status"></span><textarea readonly hidden aria-label="The code of the bookmarklet"></textarea>
+      <h3>Get a new version</h3><p>A bookmark keeps the version that you dragged. To update, delete the bookmark and drag the button again.</p>
+      <p class="fox" hidden>Firefox allows only short bookmarks, so it has its own version. It loads the neural net from a picture on X.</p>
+    </div>
+  </div>
+</div>
+
+<section class="two">
+  <div data-pid="private"><h2>Your data stays with you</h2><p>Everything runs in the page. Thread Graph has no server, no account and no trackers. Your browser keeps your drafts, comments and saved threads.</p><p>A small neural net chooses the icons and colors, and no text leaves your browser for it. It is often wrong. <a href="/net/">Play with the net</a>.</p></div>
+  <div data-pid="risk"><h2>Before you use it</h2><p>Thread Graph asks X for posts with the same requests as X’s own page. <a href="https://help.x.com/en/rules-and-policies/x-automation">X’s rules on automation</a> say that scripting its website can lead to permanent suspension of an account. Use it at your own risk.</p><p>A change by X can also break it. Thread Graph is not made or approved by X.</p></div>
+</section>
+</main>
+</div>
+<footer><div class="wrap"><span>Free and open source, with the <a href="https://github.com/huttj/thread-graph/blob/main/LICENSE">MIT license</a></span><a href="https://github.com/huttj/thread-graph">Code on GitHub</a><a href="/net/">The neural net</a></div></footer>
+<script type="module">
+const all = q => [...document.querySelectorAll(q)], one = q => document.querySelector(q);
+const FILES = { chrome: '/bookmarklet.txt', firefox: '/bookmarklet-firefox.txt' }, loads = {};
+const ua = navigator.userAgent, mac = /Mac/.test(ua), phone = /Android|iPhone|iPad|Mobile/.test(ua) || (mac && navigator.maxTouchPoints > 1);
+let browser;
+const load = b => loads[b] ||= fetch(FILES[b]).then(r => r.ok ? r.text() : Promise.reject(Error(r.status))).then(t => { t = t.trim(); if (!t.startsWith('javascript:')) throw Error('Not a bookmarklet'); return t; }).catch(e => { delete loads[b]; throw e; });
+const say = (at, text) => { at.textContent = text; at.classList.add('now'); };
+// A button has its code only when the code for the chosen browser is here: a drag before that would make an empty bookmark.
+async function choose(b) {
+  browser = b; all('.seg button').forEach(x => x.setAttribute('aria-pressed', x.dataset.for === b)); one('.fox').hidden = b !== 'firefox'; all('a.mark').forEach(a => a.removeAttribute('href'));
+  try { const code = await load(b); if (browser === b) all('a.mark').forEach(a => { a.href = code; }); }
+  catch { if (browser === b) all('.desk .hint, ol .hint').forEach(p => say(p, 'The code did not load. Load the page again.')); }
+}
+all('.seg button').forEach(b => { b.onclick = () => choose(b.dataset.for); });
+all('a.mark').forEach(a => { a.onclick = e => { e.preventDefault(); say(a.parentElement.querySelector('.hint'), 'Do not click it: drag it to your bookmarks bar.'); }; });
+one('.copy').onclick = async () => {
+  const said = one('.said'); let code;
+  try { code = await load(browser); } catch { return say(said, 'The code did not load. Try again.'); }
+  try { await navigator.clipboard.writeText(code); say(said, 'Copied.'); }
+  catch { const box = one('textarea'); box.hidden = false; box.value = code; box.focus(); box.select(); say(said, `Press ${mac ? 'Cmd' : 'Ctrl'}+C to copy the code.`); }
+};
+one('.keys').textContent = `${mac ? 'Cmd' : 'Ctrl'}+Shift+B`;
+if (phone) { // A phone has no bookmarks bar.
+  one('.desk').hidden = one('ol a.mark').hidden = true; one('.phone').hidden = false; browser = 'chrome';
+  one('.share').onclick = async () => { const url = 'https://threadgraph.app/'; try { if (navigator.share) await navigator.share({ title: 'Thread Graph', url }); else { await navigator.clipboard.writeText(url); say(one('.phone .hint'), 'The link is copied.'); } } catch (e) { if (e.name !== 'AbortError') say(one('.phone .hint'), 'Open threadgraph.app on your computer.'); } };
+}
+
+// The demo. Until a click, the frame is covered, so that the page scrolls as usual over it.
+const frame = one('#try'), mark = one('#mark'), cover = one('#cover'), tip = one('#tip'), tell = m => frame.contentWindow.postMessage(m, location.origin);
+let ready = false, shown = false;
+const hold = on => { cover.hidden = on; frame.tabIndex = on ? 0 : -1; if (on) frame.focus(); else tell({ leave: true }); };
+cover.onclick = () => { if (ready && !shown) mark.click(); hold(true); };
+mark.onclick = () => { if (ready) { tell({ open: true }); mark.classList.remove('call'); } };
+addEventListener('pointerdown', e => { if (!cover.hidden || e.target.closest('.demo')) return; hold(false); });
+new IntersectionObserver(([e]) => { if (!e.isIntersecting && cover.hidden) hold(false); }).observe(frame);
+addEventListener('message', async e => {
+  if (e.source !== frame.contentWindow || e.origin !== location.origin) return;
+  if (e.data.ready) { try { tell({ code: await load('chrome') }); ready = true; setTimeout(() => { if (!shown) mark.click(); }, 700); } catch { one('.demo').hidden = one('.under').hidden = true; } }
+  if ('open' in e.data) { const was = shown; shown = e.data.open; mark.classList.toggle('call', was && !shown); tip.textContent = was && !shown ? 'This is how X shows the thread. Click the bookmark to see the graph.' : ''; }
+  if (e.data.feel?.length === 8) paint(e.data.feel.map(Number));
+});
+
+// The paint. Each color is a feeling, in the order of the wheel: warm, amused, hopeful, worried, sad, sarcastic, critical, angry.
+const night = matchMedia('(prefers-color-scheme: dark)'), calm = matchMedia('(prefers-reduced-motion: reduce)'), sky = one('#sky'), ink = one('#ink'), START = [.22, 0, 0, 0, .15, 0, .14, 0];
+let lib, drops, now = [...START], goal = [...START], seen = true, last = 0, clock = 0;
+const draw = () => { if (sky.clientWidth) lib.paintInk(sky, sky.clientWidth, sky.clientHeight, 1, now, drops, night.matches, { soft: 2, cover: night.matches ? .4 : .46, time: clock, tall: sky.clientHeight * .8 }); };
+const still = () => { if (ink.clientWidth) lib.paintInk(ink, ink.clientWidth, ink.clientHeight, 1, [.3, 0, .45, 0, .25, 0, 0, 0], lib.dropsOf(77), night.matches, { soft: 2, cover: night.matches ? .3 : .34, tall: 420 }); };
+// It moves slowly, with 24 pictures in a second, and only while it is in view.
+const tick = t => { if (!seen || document.hidden || calm.matches) { last = 0; return; } requestAnimationFrame(tick); if (t - last < 40) return; const d = last ? Math.min(100, t - last) : 40; last = t; clock += d / 2600; const k = 1 - Math.exp(-d / 260); now = now.map((x, i) => x + (goal[i] - x) * k); draw(); };
+function paint(feel) { const sum = feel.reduce((a, b) => a + b, 0); if (!lib || !sum) return; goal = feel.map(x => x / sum * .5); if (calm.matches) { now = [...goal]; draw(); } }
+const wake = () => { if (lib && !last) requestAnimationFrame(tick); };
+import('/ink.js').then(m => { lib = m; drops = lib.dropsOf(5); draw(); still(); wake(); new IntersectionObserver(([e]) => { seen = e.isIntersecting; wake(); }).observe(sky); document.addEventListener('visibilitychange', wake); night.addEventListener('change', () => { draw(); still(); }); new ResizeObserver(() => { draw(); still(); }).observe(document.body); }).catch(() => {});
+
+const begin = () => { if (!phone) choose(/Firefox/.test(ua) ? 'firefox' : 'chrome'); frame.src = '/try/status/1/'; }; if (document.readyState === 'complete') begin(); else addEventListener('load', begin);
+</script>
+</body>
+</html>

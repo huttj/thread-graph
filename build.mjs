@@ -85,6 +85,8 @@ if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet.txt'), link)
   writeFileSync(new URL('dist/bookmarklet-firefox.txt', import.meta.url), out); console.log(`dist/bookmarklet-firefox.txt: ${out.length} characters of 65536`);
   if (out.replace(/[<>]/g, '%3C').length > 65500) throw new Error('The Firefox version is too long.'); // Firefox saves < and > as three characters.
   if (existsSync(artifact)) writeFileSync(join(artifact, 'bookmarklet-firefox.txt'), out);
+  // The main page of the website paints with the same colors as the cards.
+  { const part = code => code.slice(code.indexOf('/*INK*/'), code.indexOf('/*INK END*/')); writeFileSync(new URL('site/ink.js', import.meta.url), `// Made by build.mjs from src/graph.js.\n${part(readFileSync(new URL('src/graph.js', import.meta.url), 'utf8'))}\nexport { FEEL, dropsOf, paintInk };\n`); }
   // The website has both bookmarklets too.
   for (const f of ['bookmarklet.txt', 'bookmarklet-firefox.txt']) copyFileSync(new URL(`dist/${f}`, import.meta.url), new URL(`site/${f}`, import.meta.url));
 }

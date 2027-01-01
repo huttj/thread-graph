@@ -7,6 +7,7 @@ __pycache__/
 # Recordings, and real threads by other people
 *.mov
 *.mp4
+!site/media/demo.mp4
 x-thread-*.json
 # Pictures made by the tests
 dist/*
@@ -53,4 +54,5 @@ classifier/net/try.py
 classifier/net/tuned-try.mjs
 classifier/net/votes-*
 site/bookmarklet*.txt
+site/ink.js
 .wrangler/
