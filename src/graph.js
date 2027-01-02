@@ -336,7 +336,7 @@
   // "Thread Graph 12: text" announces version 12, and "Thread Graph: text" is a message. The graph shows the text and a link, and never runs anything from a post.
   // The browser remembers the ID of each reply that the user has hidden, so each one shows until then, and never again.
   const MADE = 0; /*NUMBER*/ // build.mjs puts the number of the build here. It goes up with each change of the code, also when the version (BUILD) stays.
-  const BUILD = 18, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
+  const BUILD = 19, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
   const answerTo = id => `https://x.com/intent/post?in_reply_to=${id}`;
   let newsAt = 0, newsList = [];
   async function checkNews() {
@@ -1007,7 +1007,8 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 .menu.out { right: 6px; } .wait .icon { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } } .menu.copy { z-index: 7; }
 .box { margin-top: 0; cursor: default; }
 textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
-.box .note { margin-top: 6px; }
+.box .note { margin-top: 6px; } .box .note button { height: 22px; padding: 0 6px; }
+.menu.report { width: 400px; z-index: 7; } .report pre { margin: 4px 0 6px; max-height: 260px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; user-select: text; font: 12px/1.45 ui-monospace, Menlo, monospace; }
 .box .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 6px 0 2px; }
 .box .go { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; }
 .box .go:hover { background: color-mix(in srgb, var(--go) 85%, #000); }
@@ -1929,6 +1930,15 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
     menu.from = button; pane.append(menu); const p = pane.getBoundingClientRect(), b = button.closest('.card').getBoundingClientRect(), right = b.right - p.left + 8, left = b.left - p.left - menu.offsetWidth - 8; // Beside the card, so that the text stays free.
     menu.style.left = `${right + menu.offsetWidth < p.width - 8 || left < 8 ? Math.min(right, p.width - menu.offsetWidth - 8) : left}px`; menu.style.top = `${Math.max(view.offsetTop + 8, Math.min(b.top - p.top, p.height - menu.offsetHeight - 8))}px`;
   }
+  // The report shows before the user copies it. Nothing leaves the browser by itself.
+  function openReport(text, button) {
+    if (shutMenu(button)) return;
+    const copy = el('button', { onclick: async () => { try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; } catch { getSelection().selectAllChildren(pre); copy.textContent = 'Not allowed'; } } }, 'Copy'), pre = el('pre', { tabIndex: 0 }, text);
+    menu = el('div', { className: 'menu why report', role: 'dialog', 'aria-label': 'Problem report' }, el('b', {}, 'Problem report'), el('p', {}, 'It does not contain your text, your name or the post. An issue on GitHub is public.'), pre,
+      el('div', { className: 'row' }, copy, away(`https://github.com/huttj/thread-graph/issues/new?title=${encodeURIComponent('A reply failed')}&body=${encodeURIComponent('```\n' + text + '\n```')}`, { className: 'go' }, 'Open a GitHub issue')));
+    menu.from = button; pane.append(menu); const p = pane.getBoundingClientRect(), b = button.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(b.right - p.left + 8, p.width - menu.offsetWidth - 8))}px`; menu.style.top = `${Math.max(view.offsetTop + 8, Math.min(b.top - p.top, p.height - menu.offsetHeight - 8))}px`;
+  }
   function makeDraft(n) {
     const d = n.draft;
     const input = richField(d.text, 'Your reply');
@@ -1955,7 +1965,10 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
       discard.disabled = more.disabled = input.disabled = sending;
       input.placeholder = d.quote ? 'Add a comment' : up?.draft ? 'Continue your reply' : `Reply to @${up?.handle || ''}`;
     };
-    n.say = text => { note.textContent = text; note.hidden = !text; remeasure(n); };
+    n.say = (text, report) => {
+      const b = report && el('button', { 'aria-haspopup': 'dialog', onclick: () => openReport(report, b) }, 'Report');
+      note.replaceChildren(text, ...(b ? [' ', b] : [])); note.hidden = !text; remeasure(n);
+    };
     const resize = () => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 2}px`; remeasure(n);
       // Keeps the end of the text in the view while the user writes there.
       const low = camera.y + (n.y + n.h) * camera.s + 12 - view.clientHeight; if (low > 0 && input.selectionEnd === input.value.length && shadow.activeElement === input) { camera.y -= low; applyCamera(); } else if (shadow.activeElement === input && camera.y + (n.y + n.h) * camera.s < 60) reveal(n); };
@@ -1999,10 +2012,10 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
       const from = postOf(n); closeJot(); sending = true; refresh();
       for (const [i, x] of list.entries()) {
         x.say(list.length > 1 ? `Posting ${i + 1} of ${list.length}…` : 'Posting…');
-        let sent = null, problem = '';
-        try { sent = await sendReply(x.parent, forX(x.draft.text.trim()), x.draft.images, x.draft.quote ? nodes.get(x.parent)?.handle || '?' : null); } catch (e) { problem = e.message; }
+        let sent = null, problem = '', report = '';
+        try { sent = await sendReply(x.parent, forX(x.draft.text.trim()), x.draft.images, x.draft.quote ? nodes.get(x.parent)?.handle || '?' : null); } catch (e) { problem = e.message; report = e.report; }
         // Stops at the first problem. The later drafts stay as they are.
-        if (!sent) { sending = false; refresh(); x.say(problem); if (!closed) focusOn(x.box.input); return; }
+        if (!sent) { sending = false; refresh(); x.say(problem, report); if (!closed) focusOn(x.box.input); return; }
         const up = nodes.get(x.parent);
         addPosts([{ ...sent, parent: x.parent, mine: true, quote: !!x.draft.quote }]);
         if (up && x.draft.quote) up.quotes = (up.quotes || 0) + 1;
@@ -2149,6 +2162,17 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
     focusOn(box); getSelection().selectAllChildren(box); await tell(); paste(data => data.setData('text/plain', text));
     return took(text);
   }
+  // Describes X's page after a failed reply. It has no text, name or ID of a post or a person: X's names of elements can contain them, so only plain names pass.
+  function reportOf(problem, id, quote, size, steps, requests) {
+    const all = (q, e = document) => [...e.querySelectorAll(q)], names = l => [...new Set(l.map(e => e.dataset.testid || '').filter(t => /^(app-bar-)?[a-z]+(_[a-z\d]{1,12})*$/i.test(t) && !/\d{5}/.test(t)))].slice(0, 40).join(', ') || 'none';
+    const dialogs = all('[role=dialog]'), state = history.state?.state, to = state?.[quote ? 'quotedStatusId' : 'inReplyToStatusId'], nav = navigator;
+    return [`Thread Graph ${BUILD}, build ${MADE}`, `Problem: ${problem}`, `Draft: ${quote ? 'quote' : 'reply'}, ${size}`, `Browser: ${nav.userAgent}`, nav.userAgentData && `Brands: ${nav.userAgentData.brands.map(b => `${b.brand} ${b.version}`).join(', ')}`,
+      `Window: ${innerWidth}x${innerHeight}, scale ${devicePixelRatio}, ${document.visibilityState}, ${nav.onLine ? 'online' : 'offline'}, touch points ${nav.maxTouchPoints}`, `Language: browser ${nav.language}, X ${document.documentElement.lang || 'unknown'}`,
+      `X: ${location.hostname}, ${cookie('twid') ? 'signed in' : 'not signed in'}, code ${[...document.scripts].map(x => x.src.match(/\/([\w-]+\/[\w-]+)\/main\./)?.[1]).find(Boolean) || 'unknown'}`,
+      `Address: ${location.pathname === '/compose/post' ? '/compose/post' : /\/status\/\d+$/.test(location.pathname) ? 'a post' : 'another page'}, state for ${to === id ? 'this post' : to ? 'another post' : 'no post'}`,
+      `Dialogs: ${dialogs.length}, with ${names(dialogs.flatMap(d => all('[data-testid]', d)))}`, `Text fields: ${all('[contenteditable=true],[role=textbox]').map(e => `${names([e])} (${e.closest('[role=dialog]') ? 'in a dialog' : 'not in a dialog'})`).join(', ') || 'none'}`, `Page: ${names(all('[data-testid]').filter(e => !e.closest('[role=dialog]')))}`,
+      `Requests by X: ${[...requests].join(', ') || 'none'}`, 'Steps:', ...steps].filter(Boolean).join('\n');
+  }
   async function sendReply(id, text, images = [], quoteOf = null) {
     replyWaits = true;
     return withPage(async start => {
@@ -2157,7 +2181,9 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
       const find = name => document.querySelector(`[role=dialog] [data-testid=${name}]`);
       const isSend = url => /\/graphql\/[^/]+\/Create(?:Note)?Tweet\b/.test(url);
       let answer, requests = 0, wrong = '', over = false;
+      const began = Date.now(), steps = [], seen = new Set(), step = t => steps.push(`${((Date.now() - began) / 1000).toFixed(1)} s: ${t}`);
       const unwatch = watchRequests((url, body) => {
+        const name = url.match(/\/graphql\/[^/]+\/(\w+)/)?.[1]; if (name) seen.add(name);
         if (!isSend(url)) return true;
         if (over) return false; // The graph has already reported a problem, so a late request must not post.
         requests++;
@@ -2178,22 +2204,23 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
       };
       try {
         const from = { fromApp: true, previousPath: new URL(home).pathname };
+        step('open the form');
         openInPage('/compose/post', quoteOf ? { quotedStatusId: id, ...from } : { inReplyToStatusId: id, isSelfThreadReply: false, ...from });
         // X can only answer a post that its own page has loaded. The graph also shows saved posts, which X does not know yet.
         // Then X's form shows no post above the text, and would send a normal post. So this opens the post in X first.
         const handle = nodes.get(id)?.handle?.toLowerCase();
         const answers = () => [...document.querySelectorAll('[role=dialog] [data-testid=tweet]')].some(t => handle && t.textContent.toLowerCase().includes(`@${handle}`));
         if (!quoteOf && await until(() => find('tweetTextarea_0'), 8000) && !await until(answers, 1500)) {
-          await dismiss();
+          step('the form does not show the post, so open the post'); await dismiss();
           openInPage(`/${handle}/status/${id}`);
           const loaded = () => onPage(id).length;
           if (!await until(loaded, 8000)) throw new Error('X did not show the post that you answer. Nothing was sent.');
-          home = location.href;
+          home = location.href; step('X shows the post, so open the form again');
           openInPage('/compose/post', { inReplyToStatusId: id, isSelfThreadReply: false, fromApp: true, previousPath: location.pathname });
           await until(() => find('tweetTextarea_0'), 8000);
           if (!await until(answers, 5000)) throw new Error('X opened its form without the post that you answer. Nothing was sent.');
         }
-        const box = await until(() => find('tweetTextarea_0'), 8000);
+        const box = await until(() => find('tweetTextarea_0'), 8000); step(box ? 'the form is open' : 'no text field in a dialog');
         if (!box || history.state?.state?.[quoteOf ? 'quotedStatusId' : 'inReplyToStatusId'] !== id) throw new Error('X did not open its reply form. Nothing was sent.');
         const written = () => [...box.querySelectorAll('[data-block=true]')].map(b => b.textContent).join('\n').replace(/\u00a0/g, ' ').trim();
         if (written()) throw new Error('X already has a text in its reply form. Nothing was sent.');
@@ -2203,6 +2230,7 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
           if (!await until(names, 8000)) throw new Error('X did not show the quoted post in its form. Nothing was sent.');
           await sleep(200);
         }
+        step('paste the text');
         const paste = fill => { const data = new DataTransfer(); fill(data); focusOn(box); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return data; };
         const took = t => until(() => written() === t.replace(/\u00a0/g, ' '), 3000); let same = false;
         same = await pasteRich(box, text, paste, took);
@@ -2221,7 +2249,7 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
         // X's form can be a normal post for a moment, so this looks once more directly before the press.
         if (!quoteOf && !answers()) throw new Error('X\'s form lost the post that you answer. Nothing was sent.');
         if (window.__tweetGraphNoSend) throw new Error('Test: the reply was ready to send. Nothing was sent.');
-        button.click();
+        step('press the button'); button.click();
         const asks = () => !requests && document.querySelector('[data-testid=confirmationSheetDialog]');
         await until(() => answer || wrong || asks(), images.length ? 90000 : 25000);
         over = true;
@@ -2234,6 +2262,10 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
         if (post) { await until(() => location.href === home, 3000); return post; }
         if (answer.errors?.length) throw new Error(`X refused the reply: ${answer.errors[0].message}`);
         throw new Error('X sent an answer that the graph cannot read. Check the thread on X before you send this again.');
+      } catch (e) {
+        step('stop'); // The form is still open here, so the report can describe it.
+        try { e.report = reportOf(e.message, id, quoteOf, `${text.length} characters, ${images.length} pictures`, steps, seen); } catch { /* The problem itself must still show. */ }
+        throw e;
       } finally {
         over = true;
         if (find('tweetTextarea_0')) await dismiss();

@@ -213,6 +213,20 @@ try {
   await write('REFUSE and AGAIN'); assert.match(await note(), /Test refusal/, 'the reason from X shows, also when X tries again'); assert.equal(mock.sent.length, 2, 'a second try by X does not leave the page'); mock.sent.length = 1;
   await write('X ASKS first'); assert.match(await note(), /asks a question/); await c.sleep(100); assert.equal(mock.sent.length, 1, 'nothing leaves after the graph gives up');
   await write('long '.repeat(80)); assert.match(await note(), /too long/); assert.equal(mock.sent.length, 1);
+  // A failed reply offers a report. It describes X's page, without the text, the people or the IDs.
+  {
+    // X's form opens, but not as a dialog.
+    await c.evaluate(`window.oldSet = Element.prototype.setAttribute; Element.prototype.setAttribute = function (k, v) { return window.oldSet.call(this, k, v === 'dialog' && !this.getRootNode().host && this.tagName === 'DIV' && !this.className ? 'main' : v); }; 0`);
+    await c.evaluate(`{ const now = Date.now; window.realNow = now; const at = now(); Date.now = () => at + (now() - at) * 20; } 0`); // The waits of 8 seconds pass faster.
+    await write('a private text'); assert.match(await note(), /did not open its reply form.*Report$/);
+    await c.evaluate('Element.prototype.setAttribute = window.oldSet; Date.now = window.realNow; document.querySelectorAll("[role=main]").forEach(e => e.remove()); 0');
+    await draft(`D[0].querySelector('.note button').click()`); await c.sleep(60); const report = await inside(`return s.querySelector('.report pre').textContent`); await shot('test-report');
+    assert.match(report, /^Thread Graph \d+, build \d+\nProblem: X did not open/); assert.match(report, /Browser: Mozilla.*\n/); assert.match(report, /Text fields: tweetTextarea_0 \(not in a dialog\)/); assert.match(report, /no text field in a dialog\n.*stop$/);
+    assert.ok(!/private|tester|@|100\d|status\/\d/.test(report.replace(/Window:.*/, '')), 'the report has no text, person or ID');
+    await c.evaluate(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async v => { window.copied = v; } }, configurable: true })`);
+    await inside(`s.querySelector('.report .row button').click()`); await c.sleep(40); assert.equal(await c.evaluate('window.copied'), report); assert.match(await inside(`return s.querySelector('.report a').href`), /^https:\/\/github\.com\/huttj\/thread-graph\/issues\/new\?/);
+    await draft(`D[0].querySelector('.note button').click()`); assert.equal(await inside(`return s.querySelectorAll('.report').length`), 0, 'a second press closes it');
+  }
   assert.equal(await c.evaluate('location.href'), home, 'the page is back on the first post');
   // X can reload the tab or go back twice after a reply. The graph must survive both.
   await c.evaluate('window.sameTab = true');

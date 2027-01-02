@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Thread Graph",
-  "version": "18.19",
+  "version": "19.20",
   "description": "Shows a thread on X as a graph. Open a post on x.com, then click the icon.",
   "homepage_url": "https://github.com/huttj/thread-graph",
   "minimum_chrome_version": "102",
