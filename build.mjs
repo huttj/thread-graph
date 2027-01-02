@@ -1,5 +1,5 @@
-// Makes dist/bookmarklet.txt and dist/install.html from src/graph.js.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Makes dist/bookmarklet.txt, dist/install.html and dist/extension from src/graph.js.
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +26,14 @@ a.b{display:inline-block;padding:6px 12px;border-radius:4px;background:#1a73c7;c
 <h1>Thread graph</h1><ol><li>Show the bookmarks bar (Cmd+Shift+B in Chrome).</li><li>Drag this button to the bar: <a class="b" href="${attr}">Thread graph</a></li>
 <li>Open a post on x.com, then click the bookmark.</li></ol>
 <p>Drag or scroll to move. Pinch, or hold Space and scroll, to zoom. Press / to search. Escape takes away the newest filter, and Back closes the graph. Double click a post to zoom to it, or its first row to close its branch. Click a name to mark all posts by that author. Shift+click or Shift+drag selects posts, and a right click copies the selected ones. Without a selection, a right click on a post loads or refreshes its thread, or copies the post. An icon shows what a post does, and a color shows how it sounds: a small neural net guesses both. Color the cards paints the feelings on them. Press a kind in the legend to find its posts. Drag over the text of a post to write a note, also with pasted pictures: Reply and Quote start with the passage and your note.</p></html>`);
+// The extension for Chromium browsers holds the same code as the bookmark. Its version is BUILD and the number of the build.
+{
+  const from = new URL('extension/', import.meta.url), to = new URL('dist/extension/', import.meta.url), version = `${source.match(/const BUILD = (\d+)/)[1]}.${number}`;
+  mkdirSync(to, { recursive: true });
+  for (const f of readdirSync(from)) if (f !== 'manifest.json') copyFileSync(new URL(f, from), new URL(f, to));
+  writeFileSync(new URL('manifest.json', to), JSON.stringify({ ...JSON.parse(readFileSync(new URL('manifest.json', from), 'utf8')), version }, null, 2) + '\n');
+  writeFileSync(new URL('graph.js', to), lean);
+}
 console.log(`build ${number}`);
 console.log(`dist/bookmarklet.txt: ${(link.length / 1024).toFixed(1)} KB`);
 

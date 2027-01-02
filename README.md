@@ -6,6 +6,17 @@ A bookmarklet that shows a thread on X as a graph. You can pan, zoom, search and
 
 **[Install it here](https://isles.prolifica.app/7yosbmb474)**, or copy the text of [`dist/bookmarklet.txt`](dist/bookmarklet.txt) into the address of a new bookmark. For Firefox, use [`dist/bookmarklet-firefox.txt`](dist/bookmarklet-firefox.txt). Then open a post on x.com and click the bookmark.
 
+### As an extension
+
+In Chromium browsers where the bookmark does not work, such as Dia, use the extension. It runs the same code, only after you click its icon, and it has access only to the tab where you click.
+
+1. [Download this repository](https://github.com/huttj/thread-graph/archive/refs/heads/main.zip) and unpack it.
+2. Open `chrome://extensions` and turn on Developer mode.
+3. Press "Load unpacked" and choose the folder `dist/extension`. Keep the folder: the browser reads the extension from it.
+4. Open a post on x.com and click the icon of Thread Graph.
+
+To update, replace the folder with the new one, and press the reload button of the extension. Thanks to [forthrighter](https://github.com/forthrighter) for the idea and the first version.
+
 ## What it does
 
 - It loads the replies of the thread, and pauses after about 150 posts until you press Continue. The thread that you opened comes first, from the top down. A right click on a post can load the thread below it first, look for new replies in it, or copy the post.
@@ -48,10 +59,12 @@ N=45 node test/ink.mjs
 N=60 node test/time.mjs
 N=1 node test/fonts.mjs
 N=1 node test/links.mjs
+node test/extension.mjs             # clicks the icon of the extension
 node test/firefox.mjs               # needs Firefox
 ```
 
 - `src/graph.js`: all the code of the graph
+- `extension/`: the manifest, the icons and the click handler of the extension. `build.mjs` adds the graph and writes `dist/extension/`.
 - `build.json`: the number of the build, which the graph shows in its corner. `build.mjs` raises it when the code changes.
 - `classifier/kinds-net.js`: the net, in the version for Chrome. Firefox allows only 65,536 characters for a bookmark, so there the same net comes from an image in a post on X (`site/net/net.png`; https://threadgraph.app/net/ opens it). `kinds-net-fox.js` reads it: the image holds only numbers and words, and the graph accepts only the image with the right checksum. Without the image, a much smaller net names only what it is very sure of.
 - `classifier/net/`: the scripts that train them. The real replies that they also use are not in this repository, so the scripts do not run as they are.

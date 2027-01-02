@@ -15,6 +15,7 @@ dist/*
 !dist/bookmarklet-firefox.txt
 !dist/install.html
 !dist/release/
+!dist/extension/
 # An earlier, separate project: a classifier hidden in a picture
 classifier/demo/
 classifier/out/

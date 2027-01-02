@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Thread Graph",
+  "version": "18.18",
+  "description": "Shows a thread on X as a graph. Open a post on x.com, then click the icon.",
+  "homepage_url": "https://github.com/huttj/thread-graph",
+  "minimum_chrome_version": "102",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Thread Graph",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png"
+    }
+  },
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  }
+}
