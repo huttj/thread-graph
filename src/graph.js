@@ -630,7 +630,7 @@
   }
 
   /*INK*/
-  // Color on a card. Each feeling has five drops: a large one at its place in the wheel (warm comes from the top, sad from the bottom), a smaller one and three splashes, with small differences for each post (`seed`).
+  // Color on a card. Each feeling has five drops: a large one at its place in the wheel (warm comes from the top, sad from the bottom), a smaller one and three splashes, with small differences for each post (`seed`). `soft` is the look: 0 for splotches, which use only the first two drops, 2 for watercolor and 3 for a gradient.
   // Their size follows the part of the feeling. Only the feelings that count show: at most three. The graphics card draws it, so it is fast.
   // The order goes around a wheel, so that each color lies between its neighbors in the rainbow. Feelings next to each other are alike, and opposite ones differ. Colors for light and dark mode.
   const FEEL = [['warm', '#f07a00', '#e07b10'], ['amused', '#c99a00', '#b89400'], ['hopeful', '#12a150', '#1fa85a'], ['worried', '#00707f', '#14808f'], ['sad', '#4a6cf0', '#5b7cf5'], ['sarcastic', '#8b46e8', '#8f52f0'], ['critical', '#ec6fc0', '#e97cc4'], ['angry', '#e02a2a', '#d93636']];
@@ -654,19 +654,25 @@ void main() {
     vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size; vec3 c = vec3(0); float all = 0., strong = 0.;
     for (int i = 0; i < ${N}; i++) { vec2 z = p - d[i * ${DROPS}].xy; float w = v[i] * exp(-dot(z, z) * 2.2); c += w * col[i]; all += w; strong += v[i]; }
     o = all == 0. ? vec4(0) : vec4(c / all, 1) * cover * min(1., strong * 1.5) * mix(.45, 1., min(1., all / strong)); return; }
-  vec2 q = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y); float s = sqrt(size.x * tall * dpr) * .62, a = 0., b = 0., sum = 0.; vec3 ca = vec3(0), cb = vec3(0), mixed = vec3(0);
+  vec2 q = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+  if (soft < 1.) { // Paint: for each feeling a large splash and a small one, with waves and long points at the edge, and loose round drops around them. The colors are flat, and the next one lies on top.
+    vec3 c = vec3(0); float all = 0.;
+    for (int i = 0; i < ${N}; i++) { if (v[i] < .02) continue; for (int k = 0; k < 2; k++) {
+      vec3 e = d[i * ${DROPS} + k]; float R = sqrt(size.x * tall * dpr * v[i]) * .5 * e.z, t = e.x * 40. + float(i); vec2 z = q - mix(vec2(.5), e.xy, .88) * size; float l = length(z), g = atan(z.y, z.x);
+      float far = R * (1. + .07 * sin(3. * g + t) + .05 * sin(5. * g - 2. * t) + .03 * sin(9. * g + t) + .24 * pow(max(0., sin(7. * g + 3. * t)), 9.) + .16 * pow(max(0., sin(4. * g - t)), 14.)), m = l - far;
+      for (int j = 0; j < 9; j++) { float n = float(j) + t, h = spot(vec2(n, 3.)) * 6.283; m = min(m, length(z - vec2(cos(h), sin(h)) * R * (1.2 + .8 * spot(vec2(n, 5.)))) - R * (.035 + .1 * spot(vec2(n, 7.)))); }
+      float on = 1. - smoothstep(-.7, .7, m); c = mix(c, col[i], on); all = max(all, on); } }
+    o = vec4(c, 1) * all * cover; return; }
+  float s = sqrt(size.x * tall * dpr) * .62, a = 0., sum = 0.; vec3 mixed = vec3(0);
   for (int i = 0; i < ${N}; i++) { if (v[i] < .02) continue; float f = 0.; for (int k = 0; k < ${DROPS}; k++) { vec3 e = d[i * ${DROPS} + k]; float n = float(k), m = float(i); vec2 z = q - (e.xy + vec2(sin(time * 1.3 + n * 2. + m) * .012, cos(time + n * 1.7 + m) * .02)) * size; f += s * s * e.z * e.z * v[i] / (dpr * dpr + z.x * z.x + z.y * z.y); }
-    sum += f; mixed += f * col[i]; if (f > a) { b = a; cb = ca; a = f; ca = col[i]; } else if (f > b) { b = f; cb = col[i]; } }
-  if (a == 0.) { o = vec4(0); return; }
-  float r = 1. / sqrt(a), rb = 1. / sqrt(max(b, 1e-6)), w = max(length(vec2(dFdx(r), dFdy(r))), 1e-5), wb = max(length(vec2(dFdx(rb - r), dFdy(rb - r))), 1e-5); // Distances, in place of strengths, give edges of the same width everywhere.
-  if (soft > 1.) { // Watercolor: uneven edges, more pigment at the edge, and grains of the paper. The colors run into each other.
-    vec2 u = q / dpr; float n = cloud(u / 38. + d[0].x * 90.), k = cloud(u / 9.), e = r - 1. + (n - .5) * .75 + (k - .5) * .16, wet = 1. - smoothstep(-.1, .06, e), edge = smoothstep(-.3, -.03, e) * wet;
-    o = vec4(mixed / sum, 1) * min(1., wet * (.5 + .5 * n + .16 * (k - .5)) + edge * .4) * cover; return; }
-  float wide = 1. + soft * 26. * dpr; vec3 c = mix(cb, ca, b == 0. ? 1. : smoothstep(-wide, wide, (rb - r) / wb)); float ink = 1. - smoothstep(-wide, wide, (r - 1.) / w);
-  o = vec4(c, 1) * ink * cover; }`);
+    sum += f; mixed += f * col[i]; a = max(a, f); }
+  if (sum == 0.) { o = vec4(0); return; }
+  // Watercolor: uneven edges, more pigment at the edge, and grains of the paper. The colors run into each other.
+  vec2 u = q / dpr; float n = cloud(u / 38. + d[0].x * 90.), k = cloud(u / 9.), e = 1. / sqrt(a) - 1. + (n - .5) * .75 + (k - .5) * .16, wet = 1. - smoothstep(-.1, .06, e), edge = smoothstep(-.3, -.03, e) * wet;
+  o = vec4(mixed / sum, 1) * min(1., wet * (.5 + .5 * n + .16 * (k - .5)) + edge * .4) * cover; }`);
     g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) return null;
     g.useProgram(p); const at = n => g.getUniformLocation(p, n);
-    return (canvas, w, h, dot, values, drops, dark, { soft = 0.35, cover = dark ? 0.34 : 0.26, time = 0, tall = Math.min(260, h) } = {}) => {
+    return (canvas, w, h, dot, values, drops, dark, { soft = 2, cover = dark ? 0.34 : 0.26, time = 0, tall = Math.min(260, h) } = {}) => {
       const W = Math.max(1, Math.round(w * dot)), H = Math.max(1, Math.round(h * dot)); if (c.width < W || c.height < H) { c.width = Math.max(c.width, W); c.height = Math.max(c.height, H); }
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       g.viewport(0, 0, W, H); g.uniform3fv(at('d'), drops); g.uniform3fv(at('col'), FEEL.flatMap(f => rgbOf(f[dark ? 2 : 1]))); g.uniform1fv(at('v'), calmer(values)); g.uniform2f(at('size'), W, H);
