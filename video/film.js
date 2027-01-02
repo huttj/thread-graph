@@ -29,7 +29,7 @@ function watercolor(canvas, w, h, feelings) {
 
 let posts, scenes, S = {}, total, lines = [], tree, col, CARD = 440;
 const world = document.querySelector('#world'), over = document.querySelector('#over'), night = document.querySelector('#night'), linesBox = world.firstChild;
-const person = []; let faces = []; const wear = (e, who) => { const i = person.indexOf(who); if (faces[i]) e.style.backgroundImage = `url(${faces[i]})`; else { e.style.backgroundColor = NAMES[i % NAMES.length]; e.textContent = who[0]; } };
+const person = []; let faces = []; const wear = (e, who) => { const i = person.indexOf(who); if (faces[i]) e.style.backgroundImage = `url(${JSON.stringify(faces[i])})`; else { e.style.backgroundColor = NAMES[i % NAMES.length]; e.textContent = who[0]; } };
 function card(p) {
   if (!person.includes(p.who)) person.push(p.who);
   const e = $('div', { className: 'card' }), paint = $('canvas'), ico = $('div', { className: 'ico' }, svg(ICONS[p.does] || ICONS.argues)), name = $('span', { className: 'name', textContent: p.who }); name.style.background = NAMES[person.indexOf(p.who) % NAMES.length]; const pfp = $('span', { className: 'pfp' }); wear(pfp, p.who);
