@@ -224,7 +224,9 @@ try {
     assert.match(report, /^Thread Graph \d+, build \d+\nProblem: X did not open/); assert.match(report, /Browser: Mozilla.*\n/); assert.match(report, /Text fields: tweetTextarea_0 \(not in a dialog\)/); assert.match(report, /no text field in a dialog\n.*stop$/);
     assert.ok(!/private|tester|@|100\d|status\/\d/.test(report.replace(/Window:.*/, '')), 'the report has no text, person or ID');
     await c.evaluate(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async v => { window.copied = v; } }, configurable: true })`);
-    await inside(`s.querySelector('.report .row button').click()`); await c.sleep(40); assert.equal(await c.evaluate('window.copied'), report); assert.match(await inside(`return s.querySelector('.report a').href`), /^https:\/\/github\.com\/huttj\/thread-graph\/issues\/new\?/);
+    await inside(`s.querySelector('.report .row button').click()`); await c.sleep(40); assert.equal(await c.evaluate('window.copied'), report); 
+    const link = new URL(await inside(`return s.querySelector('.report a').href`)), short = link.searchParams.get('text'); assert.equal(link.origin + link.pathname + link.searchParams.get('in_reply_to'), 'https://x.com/intent/post2139223947514454106');
+    assert.ok(short.length <= 280, 'the short report fits in a post'); assert.match(short, /^Bug report, v\d+ build \d+\nX did not open its reply form\.\nChrome\/\d+ Mac, \d+x\d+\nLast step: .*no text field in a dialog\nState: this post\. Dialogs: 0\nFields: tweetTextarea_0 \(not in a dialog\)$/); assert.ok(!/private|tester|@|100\d/.test(short.replace(/Chrome.*/, '')));
     await draft(`D[0].querySelector('.note button').click()`); assert.equal(await inside(`return s.querySelectorAll('.report').length`), 0, 'a second press closes it');
   }
   assert.equal(await c.evaluate('location.href'), home, 'the page is back on the first post');

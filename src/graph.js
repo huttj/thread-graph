@@ -336,7 +336,7 @@
   // "Thread Graph 12: text" announces version 12, and "Thread Graph: text" is a message. The graph shows the text and a link, and never runs anything from a post.
   // The browser remembers the ID of each reply that the user has hidden, so each one shows until then, and never again.
   const MADE = 0; /*NUMBER*/ // build.mjs puts the number of the build here. It goes up with each change of the code, also when the version (BUILD) stays.
-  const BUILD = 19, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', NEWS_EVERY = 5 * 6e4;
+  const BUILD = 19, NEWS_POST = '2137796896324505913', REPORT_POST = '2137814957211505038', BUG_POST = '2139223947514454106', NEWS_EVERY = 5 * 6e4;
   const answerTo = id => `https://x.com/intent/post?in_reply_to=${id}`;
   let newsAt = 0, newsList = [];
   async function checkNews() {
@@ -1931,11 +1931,11 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
     menu.style.left = `${right + menu.offsetWidth < p.width - 8 || left < 8 ? Math.min(right, p.width - menu.offsetWidth - 8) : left}px`; menu.style.top = `${Math.max(view.offsetTop + 8, Math.min(b.top - p.top, p.height - menu.offsetHeight - 8))}px`;
   }
   // The report shows before the user copies it. Nothing leaves the browser by itself.
-  function openReport(text, button) {
+  function openReport([text, short], button) {
     if (shutMenu(button)) return;
     const copy = el('button', { onclick: async () => { try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; } catch { getSelection().selectAllChildren(pre); copy.textContent = 'Not allowed'; } } }, 'Copy'), pre = el('pre', { tabIndex: 0 }, text);
-    menu = el('div', { className: 'menu why report', role: 'dialog', 'aria-label': 'Problem report' }, el('b', {}, 'Problem report'), el('p', {}, 'It does not contain your text, your name or the post. An issue on GitHub is public.'), pre,
-      el('div', { className: 'row' }, copy, away(`https://github.com/huttj/thread-graph/issues/new?title=${encodeURIComponent('A reply failed')}&body=${encodeURIComponent('```\n' + text + '\n```')}`, { className: 'go' }, 'Open a GitHub issue')));
+    menu = el('div', { className: 'menu why report', role: 'dialog', 'aria-label': 'Problem report' }, el('b', {}, 'Problem report'), el('p', {}, 'It does not contain your text, your name or the post. Report on X opens a public reply with a short version, which you can change before you post it.'), pre,
+      el('div', { className: 'row' }, copy, away(`${answerTo(BUG_POST)}&text=${encodeURIComponent(short)}`, { className: 'go' }, 'Report on X')));
     menu.from = button; pane.append(menu); const p = pane.getBoundingClientRect(), b = button.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(b.right - p.left + 8, p.width - menu.offsetWidth - 8))}px`; menu.style.top = `${Math.max(view.offsetTop + 8, Math.min(b.top - p.top, p.height - menu.offsetHeight - 8))}px`;
   }
@@ -2166,12 +2166,16 @@ textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
   function reportOf(problem, id, quote, size, steps, requests) {
     const all = (q, e = document) => [...e.querySelectorAll(q)], names = l => [...new Set(l.map(e => e.dataset.testid || '').filter(t => /^(app-bar-)?[a-z]+(_[a-z\d]{1,12})*$/i.test(t) && !/\d{5}/.test(t)))].slice(0, 40).join(', ') || 'none';
     const dialogs = all('[role=dialog]'), state = history.state?.state, to = state?.[quote ? 'quotedStatusId' : 'inReplyToStatusId'], nav = navigator;
-    return [`Thread Graph ${BUILD}, build ${MADE}`, `Problem: ${problem}`, `Draft: ${quote ? 'quote' : 'reply'}, ${size}`, `Browser: ${nav.userAgent}`, nav.userAgentData && `Brands: ${nav.userAgentData.brands.map(b => `${b.brand} ${b.version}`).join(', ')}`,
+    const fields = all('[contenteditable=true],[role=textbox]').map(e => `${names([e])} (${e.closest('[role=dialog]') ? 'in a dialog' : 'not in a dialog'})`).join(', ') || 'none', aim = to === id ? 'this post' : to ? 'another post' : 'no post';
+    const full = [`Thread Graph ${BUILD}, build ${MADE}`, `Problem: ${problem}`, `Draft: ${quote ? 'quote' : 'reply'}, ${size}`, `Browser: ${nav.userAgent}`, nav.userAgentData && `Brands: ${nav.userAgentData.brands.map(b => `${b.brand} ${b.version}`).join(', ')}`,
       `Window: ${innerWidth}x${innerHeight}, scale ${devicePixelRatio}, ${document.visibilityState}, ${nav.onLine ? 'online' : 'offline'}, touch points ${nav.maxTouchPoints}`, `Language: browser ${nav.language}, X ${document.documentElement.lang || 'unknown'}`,
       `X: ${location.hostname}, ${cookie('twid') ? 'signed in' : 'not signed in'}, code ${[...document.scripts].map(x => x.src.match(/\/([\w-]+\/[\w-]+)\/main\./)?.[1]).find(Boolean) || 'unknown'}`,
-      `Address: ${location.pathname === '/compose/post' ? '/compose/post' : /\/status\/\d+$/.test(location.pathname) ? 'a post' : 'another page'}, state for ${to === id ? 'this post' : to ? 'another post' : 'no post'}`,
-      `Dialogs: ${dialogs.length}, with ${names(dialogs.flatMap(d => all('[data-testid]', d)))}`, `Text fields: ${all('[contenteditable=true],[role=textbox]').map(e => `${names([e])} (${e.closest('[role=dialog]') ? 'in a dialog' : 'not in a dialog'})`).join(', ') || 'none'}`, `Page: ${names(all('[data-testid]').filter(e => !e.closest('[role=dialog]')))}`,
+      `Address: ${location.pathname === '/compose/post' ? '/compose/post' : /\/status\/\d+$/.test(location.pathname) ? 'a post' : 'another page'}, state for ${aim}`,
+      `Dialogs: ${dialogs.length}, with ${names(dialogs.flatMap(d => all('[data-testid]', d)))}`, `Text fields: ${fields}`, `Page: ${names(all('[data-testid]').filter(e => !e.closest('[role=dialog]')))}`,
       `Requests by X: ${[...requests].join(', ') || 'none'}`, 'Steps:', ...steps].filter(Boolean).join('\n');
+    // X takes 280 characters without Premium. The most useful facts come first.
+    const browser = nav.userAgent.match(/(?:Firefox|Edg|OPR|Chrome|Version)\/\d+/g)?.at(-1).replace('Version', 'Safari') || 'unknown browser', system = nav.userAgent.match(/Windows|Android|iPhone|iPad|Mac|Linux/)?.[0] || '';
+    return [full, [`Bug report, v${BUILD} build ${MADE}`, problem.replace(' Nothing was sent.', ''), `${browser} ${system}, ${innerWidth}x${innerHeight}`, `Last step: ${steps.at(-2) || 'none'}`, `State: ${aim}. Dialogs: ${dialogs.length}`, `Fields: ${fields}`].join('\n').slice(0, 280)];
   }
   async function sendReply(id, text, images = [], quoteOf = null) {
     replyWaits = true;
