@@ -1,2 +1,2 @@
-// https://threadgraph.app: the files in site/, without a server program. `npx wrangler deploy` publishes them.
-{ "name": "threadgraph", "compatibility_date": "2026-12-01", "workers_dev": false, "assets": { "directory": "./site" }, "routes": [{ "pattern": "threadgraph.app", "custom_domain": true }] }
+// https://threadgraph.app: the files in site/. Only the film goes through worker.js, which sends it in parts. `npx wrangler deploy` publishes them.
+{ "name": "threadgraph", "compatibility_date": "2026-12-01", "workers_dev": false, "main": "worker.js", "assets": { "directory": "./site", "binding": "ASSETS", "run_worker_first": ["/media/demo.mp4"] }, "routes": [{ "pattern": "threadgraph.app", "custom_domain": true }] }
