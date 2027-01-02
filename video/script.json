@@ -1,0 +1,16 @@
+[
+  {"id": "post", "say": "Somebody posts a thought."},
+  {"id": "replies", "say": "And then come the replies. And the replies to the replies."},
+  {"id": "column", "say": "All of it lands in a big old column, with most of the replies hidden behind extra clicks."},
+  {"id": "who", "say": "So, who's responding to whom? Good luck with that!"},
+  {"id": "tree", "say": "The thing is, conversations aren't lists. They're trees."},
+  {"id": "name", "say": "This is Thread Graph. Click the bookmarklet to show any thread in two glorious dimensions."},
+  {"id": "branch", "say": "The replies connect to the posts they respond to. Pick a branch, and follow the thread."},
+  {"id": "does", "say": "And it's got icons to show what each post is doing. Asking. Arguing. Joking. Connecting."},
+  {"id": "sounds", "say": "And colors show how they sound."},
+  {"id": "why", "say": "Want to see more? Click the icon. A little neural net classifies each post, right in your browser. And if it gets it wrong, you can fix it."},
+  {"id": "filter", "say": "Click to see every question. Or the posts that people loved."},
+  {"id": "reply", "say": "Highlight anything, say your piece, and add your reply."},
+  {"id": "private", "say": "No servers. No accounts. No trackers. Just you and your browser."},
+  {"id": "end", "say": "Thread Graph. Free, and open source. See the whole conversation today."}
+]

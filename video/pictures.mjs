@@ -20,6 +20,8 @@ async function make(mode) {
     await sleep(300); await inside(`s.querySelector('[aria-label="Show the whole thread"]').click()`); await sleep(500);
     const less = () => click(`return s.querySelector('[aria-label="Zoom out"]')`); // One step further away.
     await near(paper); await less(); { const [x, y, w] = await box(`return card('${paper}')`); await shot('labels', x + w / 2 - 320, y - 20); }
+    // Only the picture of the labels has the colors of the feelings. Without them, the other parts stand out.
+    await inside(`s.querySelector('.paint').click(); s.querySelector('.colors .seg button').click(); s.querySelector('.paint').click()`); await sleep(500);
     await click(`return card('${lev}').querySelector('.does')`); { const [x, y, w, h] = await box(`return s.querySelector('.why')`); await shot('why', x + w / 2 - 320, y - 10); } await away();
     await near(paper); { const [a, y, b] = JSON.parse(await inside(`const t = [...(function* () { const k = document.createTreeWalker(card('${paper}').querySelector('.text'), 4); let t; while ((t = k.nextNode())) yield t; })()].find(t => t.data.includes('it is slow')), i = t.data.indexOf('it is slow'), r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + 10); const q = r.getBoundingClientRect(); return JSON.stringify([q.left + 1, q.top + q.height / 2, q.right - 1])`));
       await mouse('mousePressed', a, y, left); await mouse('mouseMoved', b, y, { button: 'left', buttons: 1 }); await mouse('mouseReleased', b, y, left); await sleep(300); await c.send('Input.insertText', { text: 'Slow to write, but fast to remember.' }); await sleep(300);

@@ -42,7 +42,12 @@ nav { display: flex; align-items: center; gap: 22px; height: 60px; } nav b { dis
 .demo { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: clip; background: var(--card); box-shadow: 0 30px 80px rgb(20 30 60 / .18), 0 4px 14px rgb(20 30 60 / .08); }
 .chrome { display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 14px; background: color-mix(in srgb, var(--card) 88%, rgb(127 127 127)); } .chrome i { width: 11px; height: 11px; border-radius: 50%; background: color-mix(in srgb, var(--text) 24%, transparent); } .chrome span { flex: 1; margin-left: 10px; padding: 3px 12px; border-radius: 4px; background: var(--card); color: var(--dim); font-size: 13px; }
 .shelf { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 10px; background: var(--card); } .shelf button { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 9px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 500; line-height: 1; cursor: pointer; } .shelf button svg { width: 16px; height: 16px; color: var(--link); } .shelf button:hover { background: color-mix(in srgb, var(--card) 88%, rgb(127 127 127)); } .shelf span { font-size: 13px; color: var(--dim); }
-.shelf button.call { background: var(--accent); color: #fff; animation: call 1.4s infinite; } .shelf button.call svg { color: #fff; } @keyframes call { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); } }
+/* How the bookmark asks for a click: it glows, it wiggles, a label comes, and at last a large pointer clicks it. */
+#mark { position: relative; transition: background .3s, color .3s, transform .12s; } #mark.glow { background: var(--accent); color: #fff; animation: glow 1.5s ease-in-out infinite; } #mark.glow svg { color: #fff; } #mark.wiggle { animation: glow 1.5s ease-in-out infinite, wiggle 1.5s ease-in-out infinite; } #mark.down { transform: scale(.86); animation: none; }
+@keyframes glow { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), 0 0 12px 2px color-mix(in srgb, var(--accent) 35%, transparent); } 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 20%, transparent), 0 0 30px 9px color-mix(in srgb, var(--accent) 60%, transparent); } }
+@keyframes wiggle { 0%, 52%, 100% { transform: none; } 6%, 30% { transform: rotate(-5deg) scale(1.07); } 14%, 38% { transform: rotate(5deg) scale(1.07); } 22% { transform: rotate(-4deg) scale(1.07); } 46% { transform: rotate(2deg); } }
+.stand { position: relative; } .me { position: absolute; z-index: 3; left: 30px; top: 96px; display: flex; align-items: flex-end; gap: 2px; color: #ff4f83; pointer-events: none; opacity: 0; transform: translateY(14px) scale(.6) rotate(-8deg); transform-origin: 20px 0; transition: opacity .2s, transform .45s cubic-bezier(.3, 1.9, .5, 1); } .me.on { opacity: 1; transform: none; } .me svg { width: 62px; height: 74px; stroke-width: 5; animation: hop .9s ease-in-out infinite; } .me b { margin: 0 0 -14px -8px; padding: 9px 18px 11px; border-radius: 4px; background: #ff4f83; color: #fff; font-size: 24px; line-height: 1.2; letter-spacing: -.02em; transform: rotate(-3deg); box-shadow: 0 10px 30px rgb(160 20 70 / .35); } @keyframes hop { 50% { transform: translateY(-7px); } }
+.hand { position: absolute; z-index: 4; left: 0; top: 0; width: 150px; height: 150px; pointer-events: none; filter: drop-shadow(0 16px 22px rgb(0 0 0 / .38)); } .hand path { fill: #18181b; stroke: #fff; stroke-width: 1.3; } .ring { position: absolute; z-index: 4; left: -60px; top: -60px; width: 120px; height: 120px; border: 6px solid var(--accent); border-radius: 50%; pointer-events: none; opacity: 0; }
 .view { position: relative; height: clamp(430px, 66vh, 680px); } .view iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--card); }
 .cover { position: absolute; inset: 0; width: 100%; display: grid; place-items: end center; padding: 0 0 24px; border: 0; background: none; cursor: pointer; font: inherit; } .cover span { position: sticky; bottom: 24px; padding: 11px 20px; border-radius: 4px; background: var(--text); color: var(--bg); font-size: 15px; font-weight: 600; box-shadow: 0 8px 30px rgb(0 0 0 / .3); transition: transform .18s; } .cover:hover span { transform: translateY(-3px) scale(1.03); }
 .under { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 12px; font-size: 14px; color: var(--dim); }
@@ -52,6 +57,9 @@ section { padding-top: 120px; } section > p.lead { margin-top: 14px; max-width: 
 .bento li { grid-column: span 2; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; } .bento li.wide { grid-column: span 3; }
 .bento div { order: -1; padding: 24px 26px 20px; } .bento p { margin-top: 6px; color: var(--dim); } .bento picture { margin-top: auto; overflow: hidden; } .bento img { display: block; width: 100%; height: auto; aspect-ratio: 8 / 5; transition: transform .5s cubic-bezier(.2, .8, .2, 1); } .bento li:hover img { transform: scale(1.035); } .wide h3 { font-size: 28px; letter-spacing: -.025em; }
 .more { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 26px 28px; margin-top: 40px; } .more li { font-size: 15px; line-height: 1.45; } .more svg { display: block; width: 24px; height: 24px; margin-bottom: 9px; color: var(--link); }
+
+.film { position: relative; margin-top: 36px; } video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #2a2350; border-radius: 8px; box-shadow: 0 30px 80px rgb(20 30 60 / .18); }
+.play { position: absolute; inset: 0; margin: auto; width: 96px; height: 96px; border: 0; border-radius: 50%; background: var(--accent); color: #fff; cursor: pointer; box-shadow: 0 10px 40px rgb(0 0 0 / .35); transition: transform .18s; } .play:hover { transform: scale(1.08); } .play svg { width: 38px; height: 38px; margin-left: 6px; fill: currentColor; display: inline-block; vertical-align: middle; }
 
 /* The steps to install it stand on paint too. */
 .stage { position: relative; overflow: hidden; margin-top: 120px; padding: 64px 56px 52px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; } .stage > * { position: relative; } .stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -70,14 +78,14 @@ textarea { display: block; width: 100%; height: 80px; margin-top: 10px; font: 12
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 40px 64px; } .two h2 { font-size: clamp(28px, 3.2vw, 38px); } .two p { margin-top: 14px; color: var(--dim); max-width: 36em; }
 footer { margin-top: 96px; border-top: 1px solid var(--line); } footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-top: 22px; padding-bottom: 40px; font-size: 15px; color: var(--dim); } footer span { margin-right: auto; }
 @media (max-width: 900px) { .hero, .install, .two { grid-template-columns: minmax(0, 1fr); } .hero { padding-top: 14px; align-items: start; } .get { max-width: 380px; } .bento li, .bento li.wide { grid-column: span 3; } .bento li:last-child { grid-column: span 6; } .more { grid-template-columns: 1fr 1fr; } section { padding-top: 84px; } .stage { margin-top: 84px; padding: 44px 28px 32px; } }
-@media (max-width: 600px) { .bento li, .bento li.wide, .bento li:last-child { grid-column: span 6; } nav { gap: 16px; } nav .wide, .shelf span { display: none; } .view { height: 600px; } .stage { padding: 36px 20px 24px; } .hero p.lead { font-size: 18px; } }
+@media (max-width: 600px) { .bento li, .bento li.wide, .bento li:last-child { grid-column: span 6; } .play { width: 68px; height: 68px; } .play svg { width: 27px; height: 27px; } nav { gap: 16px; } nav .wide, .shelf span { display: none; } .view { height: 600px; } .stage { padding: 36px 20px 24px; } .hero p.lead { font-size: 18px; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
 <div class="sky" aria-hidden="true"><canvas id="sky"></canvas></div>
 <div class="wrap">
-<nav><b><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>Thread Graph</b><a class="wide" href="/net/">The net</a><a href="#install">Install</a><a href="https://github.com/huttj/thread-graph">GitHub</a></nav>
+<nav><b><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>Thread Graph</b><a class="wide" href="#film">Film</a><a class="wide" href="/net/">The net</a><a href="#install">Install</a><a href="https://github.com/huttj/thread-graph">GitHub</a></nav>
 <header class="hero">
   <div><h1>See the whole conversation</h1><p class="lead">Thread Graph opens a thread on X as a graph, so you see who answers whom. It is one free bookmark.</p></div>
   <div class="get" data-pid="get">
@@ -86,11 +94,12 @@ footer { margin-top: 96px; border-top: 1px solid var(--line); } footer .wrap { d
   </div>
 </header>
 <main>
-<div class="demo" data-pid="demo">
+<div class="stand"><div class="demo" data-pid="demo">
   <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>x.com</span></div>
   <div class="shelf"><button type="button" id="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>Thread graph</button><span id="tip" role="status"></span></div>
-  <div class="view"><iframe id="try" title="Live demo of Thread Graph with an invented thread" allow="clipboard-write" tabindex="-1"></iframe><button type="button" class="cover" id="cover"><span>Click to play with it</span></button></div>
+  <div class="view"><iframe id="try" title="Live demo of Thread Graph with an invented thread" allow="clipboard-write" tabindex="-1"></iframe><button type="button" class="cover" id="cover" aria-label="Play with the demo"><span id="play" hidden>Click to play with it</span></button></div>
 </div>
+<div class="me" id="me" aria-hidden="true"><svg viewBox="0 0 62 74"><path d="M50 70C22 62 10 40 14 8M3 21L14 6l13 12"/></svg><b>Click me</b></div><div class="ring" id="ring" aria-hidden="true"></div><div class="hand" id="hand" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M4 2l15 12.5-7.2.8L8 22z"/></svg></div></div>
 <p class="under"><span>This is the real Thread Graph, with an invented thread. Nothing goes to X.</span><span>Click a post, and this page takes its colors.</span></p>
 
 <section id="features" data-pid="features"><h2>Read a thread like a room</h2><p class="lead">You see at once who asks, who argues and who is joking, and where the conversation goes.</p>
@@ -102,6 +111,10 @@ footer { margin-top: 96px; border-top: 1px solid var(--line); } footer .wrap { d
   <li data-pid="feature-new"><picture><source media="(prefers-color-scheme: dark)" srcset="media/new-dark.webp"><img src="media/new.webp" width="1280" height="800" loading="lazy" decoding="async" alt="Two replies with a green line around them and the word New"></picture><div><h3>Find the new replies</h3><p>Come back later, and each reply since your last visit has a mark.</p></div></li>
 </ul>
 <ul class="more"><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>Search the whole thread, and see how many posts match.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Show only one person, the people you follow, or mutuals.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy the thread as plain text, with or without the labels.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/></svg>Write bold and italic text. Your draft shows it while you type.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>Close a branch that you do not need, and open it again.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>Read the translations that X has made.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>See photos, videos, link previews and quoted posts.</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="11" x2="11" y1="8" y2="14"/><line x1="8" x2="14" y1="11" y2="11"/></svg>Move and zoom with the mouse, the trackpad or the keyboard.</li></ul></section>
+
+<section id="film" data-pid="video"><h2>The whole story in one minute</h2>
+<div class="film"><video controls playsinline preload="none" width="1920" height="1080" poster="media/demo-poster.webp" aria-label="A film about Thread Graph"><source src="media/demo.mp4" type="video/mp4"><track kind="captions" src="media/demo.vtt" srclang="en" label="English" default></video>
+<button class="play" type="button" aria-label="Play the film"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z"/></svg></button></div></section>
 
 <div class="stage" id="install" data-pid="install"><canvas id="ink" aria-hidden="true"></canvas><h2>Make it yours in ten seconds</h2>
   <div class="seg" role="group" aria-label="Your browser"><button type="button" data-for="chrome" aria-pressed="true">Chrome</button><button type="button" data-for="firefox" aria-pressed="false">Firefox</button></div>
@@ -153,19 +166,34 @@ if (phone) { // A phone has no bookmarks bar.
   one('.desk').hidden = one('ol a.mark').hidden = true; one('.phone').hidden = false; browser = 'chrome';
   one('.share').onclick = async () => { const url = 'https://threadgraph.app/'; try { if (navigator.share) await navigator.share({ title: 'Thread Graph', url }); else { await navigator.clipboard.writeText(url); say(one('.phone .hint'), 'The link is copied.'); } } catch (e) { if (e.name !== 'AbortError') say(one('.phone .hint'), 'Open threadgraph.app on your computer.'); } };
 }
+const video = one('video'), play = one('.play'); play.onclick = () => { video.play(); video.focus(); }; video.onplay = () => { play.hidden = true; };
 
 // The demo. Until a click, the frame is covered, so that the page scrolls as usual over it.
-const frame = one('#try'), mark = one('#mark'), cover = one('#cover'), tip = one('#tip'), tell = m => frame.contentWindow.postMessage(m, location.origin);
-let ready = false, shown = false;
+const frame = one('#try'), mark = one('#mark'), cover = one('#cover'), chip = one('#play'), tip = one('#tip'), me = one('#me'), hand = one('#hand'), tell = m => frame.contentWindow.postMessage(m, location.origin);
+const THREAD = 'This is how X shows a thread.'; let ready = false, shown = false;
 const hold = on => { cover.hidden = on; frame.tabIndex = on ? 0 : -1; if (on) frame.focus(); else tell({ leave: true }); };
 cover.onclick = () => { if (ready && !shown) mark.click(); hold(true); };
-mark.onclick = () => { if (ready) { tell({ open: true }); mark.classList.remove('call'); } };
+mark.onclick = () => { if (ready) { quiet(); tell({ open: true }); } };
+// The bookmark asks for a click. Each step waits until the demo is in view, and a click by the visitor ends it. `clicks`: the large pointer comes only the first time.
+let turn = 0, inView = false; new IntersectionObserver(([e]) => { inView = e.intersectionRatio > .35; }, { threshold: [0, .35, .36, 1] }).observe(frame);
+const quiet = () => { turn++; mark.className = ''; me.classList.remove('on'); hand.hidden = true; hand.getAnimations().forEach(a => a.cancel()); };
+async function ask(clicks) {
+  quiet(); const mine = turn, rest = async ms => { for (let left = ms; left > 0; left -= 100) { await new Promise(ok => setTimeout(ok, 100)); if (!inView || document.hidden) left += 100; if (turn !== mine) return false; } return true; };
+  if (!await rest(900)) return; mark.classList.add('glow'); if (!await rest(1900)) return; if (!calm.matches) mark.classList.add('wiggle'); if (!await rest(2000)) return; me.classList.add('on');
+  if (!clicks || calm.matches || !await rest(2600)) return;
+  // The large pointer: its tip is at 4/24 and 2/24 of the picture.
+  const box = one('.stand').getBoundingClientRect(), m = mark.getBoundingClientRect(), x = m.left - box.left + m.width * .6 - 25, y = m.top - box.top + m.height * .6 - 12, place = (dx, dy, turned, size) => `translate(${x + dx}px, ${y + dy}px) rotate(${turned}deg) scale(${size})`; hand.style.transformOrigin = '25px 12px'; hand.hidden = false;
+  const fly = (frames, ms, easing = 'ease-in-out') => hand.animate(frames.map(transform => ({ transform })), { duration: ms, easing, fill: 'forwards' }).finished.catch(() => {});
+  await fly([place(box.width * .8, 620, 50, 3), place(150, 120, -18, 1.5), place(-14, -8, 6, .96), place(6, 6, 0, 1.06)], 1150, 'cubic-bezier(.3, .1, .2, 1)'); if (turn !== mine || !await rest(260)) return;
+  await fly([place(6, 6, 0, 1.06), place(0, 0, -7, .8)], 130, 'ease-in'); if (turn !== mine) return; mark.classList.add('down'); one('#ring').animate([{ transform: `translate(${x + 25}px, ${y + 12}px) scale(.2)`, opacity: 1 }, { transform: `translate(${x + 25}px, ${y + 12}px) scale(1.7)`, opacity: 0 }], 600); await fly([place(0, 0, -7, .8), place(4, 4, 0, 1.04)], 190, 'ease-out'); if (turn !== mine) return;
+  tell({ open: true }); mark.className = ''; me.classList.remove('on'); await fly([place(4, 4, 0, 1.04), place(-40, 30, 12, 1.1), place(box.width * .5, 760, 70, 2)], 800, 'ease-in'); if (turn === mine) hand.hidden = true;
+}
 addEventListener('pointerdown', e => { if (!cover.hidden || e.target.closest('.demo')) return; hold(false); });
 new IntersectionObserver(([e]) => { if (!e.isIntersecting && cover.hidden) hold(false); }).observe(frame);
 addEventListener('message', async e => {
   if (e.source !== frame.contentWindow || e.origin !== location.origin) return;
-  if (e.data.ready) { try { tell({ code: await load('chrome') }); ready = true; setTimeout(() => { if (!shown) mark.click(); }, 700); } catch { one('.demo').hidden = one('.under').hidden = true; } }
-  if ('open' in e.data) { const was = shown; shown = e.data.open; mark.classList.toggle('call', was && !shown); tip.textContent = was && !shown ? 'This is how X shows the thread. Click the bookmark to see the graph.' : ''; }
+  if (e.data.ready) { try { tell({ code: await load('chrome') }); ready = true; tip.textContent = THREAD; ask(true); } catch { one('.demo').hidden = one('.under').hidden = true; } }
+  if ('open' in e.data) { const was = shown; shown = e.data.open; chip.hidden = !shown; tip.textContent = shown ? '' : THREAD; if (was && !shown) ask(false); }
   if (e.data.feel?.length === 8) paint(e.data.feel.map(Number));
 });
 

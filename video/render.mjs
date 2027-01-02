@@ -1,0 +1,34 @@
+// Makes the film from film.html: node video/render.mjs (after video/voice.py). It writes site/media/demo.mp4, demo.vtt, demo-poster.webp and card.jpg.
+// SHEET=1 makes only an overview (/tmp/thread-graph-video/sheet.png). THREAD=<file> uses other posts: { posts, cast } as in thread.mjs.
+import { execFileSync } from 'node:child_process'; import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'; import { fileURLToPath, pathToFileURL } from 'node:url'; import { dirname } from 'node:path'; import { launch } from '../test/cdp.mjs'; import { film, cast } from './thread.mjs';
+const R = fileURLToPath(new URL('../', import.meta.url)), OUT = '/tmp/thread-graph-video/', FPS = 30, sheet = !!process.env.SHEET, JOBS = 5;
+const thread = process.env.THREAD ? JSON.parse(readFileSync(process.env.THREAD, 'utf8')) : { posts: film, cast };
+// Profile pictures, in the order in which the people first speak: faces/0.jpg and so on, next to the file of the thread.
+if (process.env.THREAD) { const dir = dirname(process.env.THREAD) + '/faces/'; thread.faces = []; for (let i = 0; existsSync(`${dir}${i}.svg`) || existsSync(`${dir}${i}.jpg`); i++) { const svg = existsSync(`${dir}${i}.svg`); thread.faces.push(`data:image/${svg ? 'svg+xml' : 'jpeg'};base64,` + readFileSync(`${dir}${i}.${svg ? 'svg' : 'jpg'}`, 'base64')); } }
+// When each sentence of a scene starts, in seconds after the start of the scene.
+const starts = existsSync(OUT + 'voice/starts.json') ? JSON.parse(readFileSync(OUT + 'voice/starts.json', 'utf8')) : {};
+// Each scene lasts as long as its sentence, and a little longer.
+const LEAST = { post: 1.4, replies: 3.4, column: 4.8, who: 3, tree: 5.1, name: 5.8, branch: 4.5, does: 5, sounds: 2.3, why: 8, filter: 4, reply: 6.6, private: 4.7, end: 6.8 };
+// With one recording of the whole script, the pauses of the speaker stay.
+const CUT = existsSync(OUT + 'voice/starts.json') && JSON.parse(readFileSync(OUT + 'voice/starts.json', 'utf8')).cut;
+const scenes = JSON.parse(readFileSync(R + 'video/script.json', 'utf8')).map(s => { const f = `${OUT}voice/${s.id}.wav`, file = existsSync(f) && f, voice = file ? +execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f]) : s.say.length / 15; return { ...s, file, voice, long: Math.max(LEAST[s.id], voice + (CUT ? .02 : .35)) }; });
+const total = scenes.reduce((a, s) => { s.at = a; return a + s.long; }, 0), count = Math.round(total * FPS), dir = OUT + (sheet ? 'look/' : 'film/'); if (!process.env.SOUND_ONLY) rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+const [from, to] = process.env.SPAN?.split('-').map(Number) || [0, total]; // SPAN=19-26 shows only a part in the overview.
+const times = sheet ? Array.from({ length: 48 }, (_, i) => from + (i + .5) * (to - from) / 48) : Array.from({ length: count }, (_, i) => i / FPS), began = Date.now(); let done = 0;
+const only = process.env.SOUND_ONLY, FILM = process.env.FILM || R + 'site/media/demo.mp4'; // SOUND_ONLY=1 keeps the pictures of the last run.
+console.log(`${total.toFixed(1)} s, ${times.length} pictures`, scenes.map(s => `${s.id} ${s.at.toFixed(1)}`).join(', '));
+if (!only) await Promise.all(Array.from({ length: JOBS }, async (_, j) => {
+  const c = await launch({ width: 1920, height: 1080, args: ['--hide-scrollbars', '--allow-file-access-from-files'] }); c.on((m, p) => { if (m === 'Runtime.exceptionThrown') console.log(p.exceptionDetails.exception?.description); });
+  try {
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false }); await c.send('Page.navigate', { url: pathToFileURL(R + 'video/film.html').href }); await c.sleep(600); const events = await c.evaluate(`Promise.all(['750 90px', '350 90px', 'italic 300 90px'].map(f => document.fonts.load(f + ' Fraunces'))).then(() => start(${JSON.stringify({ ...thread, starts, scenes: scenes.map(({ id, long }) => ({ id, long })) })})).then(() => EVENTS)`); if (!j) writeFileSync(OUT + 'events.json', JSON.stringify({ total, events, scenes: scenes.map(({ id, at }) => ({ id, at })) }));
+    for (let i = j; i < times.length; i += JOBS) { await c.evaluate(`seek(${times[i]})`); writeFileSync(`${dir}${String(i).padStart(5, '0')}.jpg`, Buffer.from((await c.send('Page.captureScreenshot', { format: 'jpeg', quality: 94, optimizeForSpeed: true })).data, 'base64')); if (++done % 300 === 0) console.log(`[progress] ${done}/${times.length} (${Math.round(done / times.length * 100)}%) · ${Math.round((Date.now() - began) / 1000)}s`); }
+    if (!j && !sheet) { await c.evaluate(`seek(${scenes.find(s => s.id === 'name').at + .78})`); writeFileSync(R + 'site/media/demo-poster.webp', Buffer.from((await c.send('Page.captureScreenshot', { format: 'webp', quality: 82 })).data, 'base64')); }
+  } finally { c.close(); }
+}));
+if (sheet) { execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', dir + '%05d.jpg', '-vf', 'scale=600:-1,tile=6x8:padding=6', '-frames:v', '1', OUT + 'sheet.png']); process.exit(); }
+const spoken = scenes.filter(s => s.file), music = !process.env.QUIET && spoken.length; if (music && !only) execFileSync(process.execPath, [R + 'video/sounds.mjs'], { stdio: 'inherit' }); const V = spoken.length + 1;
+execFileSync('ffmpeg', ['-y', '-v', 'error', '-framerate', String(FPS), '-i', dir + '%05d.jpg', ...spoken.flatMap(s => ['-i', s.file]), ...(music ? ['-i', OUT + 'music.wav', '-i', OUT + 'sounds.wav'] : []), ...(spoken.length ? ['-filter_complex', spoken.map((s, i) => `[${i + 1}:a]aresample=48000,adelay=${Math.round((s.at + .1) * 1000)}:all=1[a${i}]`).join(';') + `;${spoken.map((_, i) => `[a${i}]`).join('')}amix=inputs=${spoken.length}:normalize=0,loudnorm=I=-16:TP=-1.5${music ? `,aresample=48000,apad,asplit[v][key];[${V}:a]aresample=48000,volume=.34[m];[m][key]sidechaincompress=threshold=.03:ratio=5:attack=40:release=500[low];[${V + 1}:a]aresample=48000,volume=.5[fx];[v][low][fx]amix=inputs=3:normalize=0:duration=shortest,alimiter=limit=.89[a]` : '[a]'}`, '-map', '0:v', '-map', '[a]', '-c:a', 'aac', '-ar', '48000', '-b:a', '128k'] : []),
+  '-c:v', 'libx264', '-preset', 'slow', '-crf', '26', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-t', String(total), FILM]);
+execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', R + 'site/media/demo-poster.webp', '-vf', 'scale=1200:-1,crop=1200:630:0:0', '-q:v', '4', R + 'site/media/card.jpg']);
+const stamp = t => new Date(t * 1000).toISOString().slice(11, 23); writeFileSync(R + 'site/media/demo.vtt', 'WEBVTT\n\n' + scenes.flatMap(s => s.say.split(/(?<=[.!?])\s+/).map((x, i, l) => { const a = starts[s.id] || l.map((_, k) => s.voice * k / l.length); return `${stamp(s.at + .1 + a[i])} --> ${stamp(s.at + .1 + (a[i + 1] ?? s.voice))}\n${x}`; })).join('\n\n') + '\n');
+console.log(`done in ${Math.round((Date.now() - began) / 1000)} s`);
