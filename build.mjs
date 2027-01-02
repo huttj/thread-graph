@@ -1,6 +1,7 @@
 // Makes dist/bookmarklet.txt, dist/install.html and dist/extension from src/graph.js.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as esbuild from 'esbuild';
@@ -33,6 +34,16 @@ a.b{display:inline-block;padding:6px 12px;border-radius:4px;background:#1a73c7;c
   for (const f of readdirSync(from)) if (f !== 'manifest.json') copyFileSync(new URL(f, from), new URL(f, to));
   writeFileSync(new URL('manifest.json', to), JSON.stringify({ ...JSON.parse(readFileSync(new URL('manifest.json', from), 'utf8')), version }, null, 2) + '\n');
   writeFileSync(new URL('graph.js', to), lean);
+  // The website has the extension as a zip file, with one folder in it. All files have the same date, so the same code gives the same file.
+  const parts = [], list = [], folder = 'thread-graph-extension/'; let at = 0;
+  for (const f of readdirSync(from).concat('graph.js').sort()) {
+    const name = Buffer.from(folder + f), raw = readFileSync(new URL(f, to)), data = deflateRawSync(raw, { level: 9 }), head = Buffer.alloc(26);
+    head.writeUInt16LE(20, 0); head.writeUInt16LE(8, 4); head.writeUInt16LE(0x21, 8); // Version 2.0, deflate, 1980-01-01.
+    head.writeUInt32LE(crc32(raw), 10); head.writeUInt32LE(data.length, 14); head.writeUInt32LE(raw.length, 18); head.writeUInt16LE(name.length, 22);
+    const place = Buffer.alloc(14); place.writeUInt32LE(at, 10); parts.push(Buffer.from('PK\x03\x04'), head, name, data); list.push(Buffer.from('PK\x01\x02\x14\0'), head, place, name); at += 30 + name.length + data.length;
+  }
+  const index = Buffer.concat(list), end = Buffer.alloc(22), count = list.length / 4; end.write('PK\x05\x06', 'latin1'); end.writeUInt16LE(count, 8); end.writeUInt16LE(count, 10); end.writeUInt32LE(index.length, 12); end.writeUInt32LE(at, 16);
+  writeFileSync(new URL('site/thread-graph-extension.zip', import.meta.url), Buffer.concat([...parts, index, end]));
 }
 console.log(`build ${number}`);
 console.log(`dist/bookmarklet.txt: ${(link.length / 1024).toFixed(1)} KB`);

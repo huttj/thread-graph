@@ -55,5 +55,6 @@ classifier/net/try.py
 classifier/net/tuned-try.mjs
 classifier/net/votes-*
 site/bookmarklet*.txt
+site/thread-graph-extension.zip
 site/ink.js
 .wrangler/

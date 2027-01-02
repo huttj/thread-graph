@@ -367,7 +367,7 @@
     const seen = kept('news-seen') || [], open = newsList.filter(x => !seen.includes(x.id) && (!x.version || x.version > BUILD)), update = open.filter(x => x.version).sort((a, b) => b.version - a.version)[0];
     const now = update || open[0]; newsEl.hidden = !now; if (!now) return;
     const same = newsList.filter(x => x.id === now.id || (now.version && x.version && x.version <= now.version)).map(x => x.id); // An update also hides the older ones.
-    newsEl.replaceChildren(el('b', {}, now.version ? `Thread Graph ${now.version} is out` : 'Message from Thread Graph'), now.img && el('button', { className: 'pic', 'aria-label': 'Show the picture', onclick: () => { const all = [{ src: now.img }]; openPreview(all, all[0]); } }, el('img', { src: `${now.img}?name=small`, alt: '' })), el('div', {}, now.text),
+    newsEl.replaceChildren(el('b', {}, now.version ? `Thread Graph ${now.version} is out` : 'Message from Thread Graph'), ...!now.img ? [] : [el('button', { className: 'pic', 'aria-label': 'Show the picture', onclick: () => { const all = [{ src: now.img }]; openPreview(all, all[0]); } }, el('img', { src: `${now.img}?name=small`, alt: '' }))], el('div', {}, now.text),
       el('div', { className: 'row' }, now.version ? away(now.url, { className: 'go' }, 'Get it') : away(answerTo(now.id), { className: 'go' }, 'Reply'), el('button', { onclick: () => { if (!now.version) newsEl.querySelector('.drop').click(); openThread(NEWS_POST, now.id); } }, 'Show in the graph')),
       el('button', { className: 'drop', 'aria-label': 'Hide this message', onclick: () => { kept('news-seen', [...seen, ...same].slice(-200)); showNews(); } }, icon('x')));
   }

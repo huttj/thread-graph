@@ -10,9 +10,9 @@ A bookmarklet that shows a thread on X as a graph. You can pan, zoom, search and
 
 In Chromium browsers where the bookmark does not work, such as Dia, use the extension. It runs the same code, only after you click its icon, and it has access only to the tab where you click.
 
-1. [Download this repository](https://github.com/huttj/thread-graph/archive/refs/heads/main.zip) and unpack it.
+1. [Download the extension](https://threadgraph.app/thread-graph-extension.zip) and unpack it. Keep the folder: the browser reads the extension from it.
 2. Open `chrome://extensions` and turn on Developer mode.
-3. Press "Load unpacked" and choose the folder `dist/extension`. Keep the folder: the browser reads the extension from it.
+3. Press "Load unpacked" and choose the folder `thread-graph-extension`, or `dist/extension` in this repository.
 4. Open a post on x.com and click the icon of Thread Graph.
 
 To update, replace the folder with the new one, and press the reload button of the extension. Thanks to [forthrighter](https://github.com/forthrighter) for the idea and the first version.
